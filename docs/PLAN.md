@@ -199,3 +199,4 @@ Painting-Box/
 - 同日继续完成方向校正、宽银幕裁切、解析队列及子路径静态资源优化，证据与平台边界见 [图像质量迭代](superpowers/plans/2026-11-28-image-quality-iteration.md)。
 - 原子保存、跨会话冲突处理与 24MP 性能测量见 [导出安全与性能迭代](superpowers/plans/2026-11-28-export-durability-performance.md)。
 - 暗色可读性、帮助弹窗键盘焦点与参数控件名称修正见 [界面细节迭代](superpowers/plans/2026-11-28-interface-polish.md)。
+- 字体资源共享、双帧 SVG 预览、Logo 留白与中英文限宽见 [字体与排版迭代](superpowers/plans/2026-11-28-typography-consistency.md)。当前预览使用 inline SVG，导出仍由 Rust 渲染同源 SVG。

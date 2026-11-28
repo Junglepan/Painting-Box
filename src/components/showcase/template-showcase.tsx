@@ -3,7 +3,7 @@ import { Camera, Globe } from "lucide-react";
 import { TEMPLATE_REGISTRY } from "@/lib/watermark/template-registry";
 import { getTemplateDefaults } from "@/stores/template-store";
 import { buildWatermarkSvgTemplate } from "@/lib/watermark/svg/templates";
-import { makeSvgResponsive } from "@/lib/watermark/svg/shared";
+import { InlineSvgPreview } from "@/components/preview/inline-svg-preview";
 import type { ExifData, TemplateKind } from "@/stores/types";
 import { loadSampleImage } from "@/lib/assets";
 
@@ -84,7 +84,7 @@ function ShowcaseCard({
   name: string;
   desc: string;
 }) {
-  const [svgUrl, setSvgUrl] = useState<string | null>(null);
+  const [svg, setSvg] = useState<string | null>(null);
 
   useEffect(() => {
     const base = getTemplateDefaults(kind);
@@ -92,7 +92,6 @@ function ShowcaseCard({
     const config = { ...base.config, showLogo: true };
 
     let cancelled = false;
-    let objectUrl: string | null = null;
 
     void loadSampleImage().then((href) => {
       if (cancelled || !href) return;
@@ -105,27 +104,19 @@ function ShowcaseCard({
         900,
       );
       if (!svg) return;
-      const responsive = makeSvgResponsive(svg);
-      objectUrl = URL.createObjectURL(new Blob([responsive], { type: "image/svg+xml" }));
-      if (!cancelled) setSvgUrl(objectUrl);
+      if (!cancelled) setSvg(svg);
     });
 
     return () => {
       cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [kind]);
 
   return (
     <article className="overflow-hidden rounded-2xl border border-border/50 bg-white shadow-[0_4px_14px_rgba(148,163,184,0.16)] transition-shadow duration-200 hover:shadow-[0_10px_28px_rgba(148,163,184,0.22)]">
       <div className="flex aspect-[3/2] items-center justify-center overflow-hidden bg-[#eef1f6] p-4">
-        {svgUrl ? (
-          <img
-            src={svgUrl}
-            alt=""
-            className="max-h-full max-w-full rounded-md shadow-[0_2px_10px_rgba(17,24,39,0.08)]"
-            draggable={false}
-          />
+        {svg ? (
+          <InlineSvgPreview svg={svg} className="h-full w-full rounded-md shadow-[0_2px_10px_rgba(17,24,39,0.08)]" />
         ) : (
           <div className="h-12 w-12 animate-pulse rounded-full bg-foreground/8" />
         )}

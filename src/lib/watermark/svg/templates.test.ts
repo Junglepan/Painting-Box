@@ -119,7 +119,7 @@ describe("watermark SVG templates", () => {
   test.each([
     ["classic-bottom", "Z 7II"],
     ["magazine", "Z 7II"],
-    ["minimal-corner", "115mm"],
+    ["minimal-corner", null],
     ["cinematic", "Z 7II"],
     ["cinema-scope", "Z 7II"],
     ["film-strip", "34  ·  Z 7II"],
@@ -155,9 +155,10 @@ describe("watermark SVG templates", () => {
     ["hasselblad", "HASSELBLAD"],
   ] as const)("%s scales typography for high-resolution export", (kind, marker) => {
     const { frameParams, config } = getTemplateDefaults(kind);
+    const visibleConfig = kind === "minimal-corner" ? { ...config, showParams: true } : config;
 
-    const previewSvg = buildWatermarkSvgTemplate(photo, kind, frameParams, config, "preview.jpg", 900);
-    const exportSvg = buildWatermarkSvgTemplate(photo, kind, frameParams, config, SVG_PHOTO_PLACEHOLDER, 8256);
+    const previewSvg = buildWatermarkSvgTemplate(photo, kind, frameParams, visibleConfig, "preview.jpg", 900);
+    const exportSvg = buildWatermarkSvgTemplate(photo, kind, frameParams, visibleConfig, SVG_PHOTO_PLACEHOLDER, 8256);
 
     const previewSize = firstFontSize(previewSvg, marker);
     const exportSize = firstFontSize(exportSvg, marker);

@@ -1,5 +1,5 @@
 import { normalizeModel } from "@/lib/exif/brand";
-import type { ExifData, FrameParams, TemplateConfig, TemplateKind } from "@/stores/types";
+import type { ExifData, FrameParams, TemplateConfig, TemplateKind, WatermarkFontFamily } from "@/stores/types";
 import {
   buildPreviewLines,
   buildPreviewRenderPlan,
@@ -10,6 +10,7 @@ import {
 import { WATERMARK_LAYOUT_SPEC } from "../layout-spec";
 import { cropPhoto, fitPhoto, getCanvasRatio, paramsLine } from "../renderer-utils";
 import { applySvgMainImageRatio, applySvgWidthRatio, isPortraitPhoto, shouldStackMetadata, SVG_PHOTO_PLACEHOLDER, svgContainedImage, svgCroppedImage, svgFontFamily, svgImage, xmlEscape, type SvgLogoAsset, type SvgRect } from "./shared";
+import { fitSvgText, measureSvgText, svgTextContent } from "./text-layout";
 
 type SvgArgs = {
   photoW: number;
@@ -38,9 +39,11 @@ export function buildClassicBottomSvg(args: SvgArgs) {
     args.frameParams.fontSize * WATERMARK_LAYOUT_SPEC.secondaryFontScale * g.scale,
   );
   const extraLineGap = WATERMARK_LAYOUT_SPEC.baseLineGapPx * g.scale;
+  const logoH = logo ? inlineLogoHeight(args, g.scale, primaryFontSize) : 0;
+  const firstRowHeight = Math.max(primaryFontSize, logoH);
   const totalTextHeight = renderLines.reduce(
     (sum, _line, index) =>
-      sum + (index === 0 ? primaryFontSize : secondaryFontSize) + (index === 0 ? 0 : extraLineGap),
+      sum + (index === 0 ? firstRowHeight : secondaryFontSize) + (index === 0 ? 0 : extraLineGap),
     0,
   );
   const plan = buildPreviewRenderPlan({
@@ -68,23 +71,20 @@ export function buildClassicBottomSvg(args: SvgArgs) {
     renderLines.forEach((line, index) => {
       if (index > 0) cursorY += extraLineGap;
       const fontSize = index === 0 ? primaryFontSize : secondaryFontSize;
+      const rowHeight = index === 0 ? firstRowHeight : fontSize;
+      const baselineY = cursorY + rowHeight;
       if (index === 0 && logo) {
-        // Logo + line 1 centered together. Logo bottom-edge baseline-aligned
-        // with line 1 → logo grows upward when enlarged, never overlaps line 2.
-        const logoFontScale = Math.max(0.5, primaryFontSize / (WATERMARK_LAYOUT_SPEC.logoFontScaleBase * g.scale));
-        const logoH = Math.max(12 * g.scale, args.frameParams.logoSize * WATERMARK_LAYOUT_SPEC.logoVisualScale * logoFontScale * g.scale);
         const logoW = logoH * logo.aspectRatio;
-        const logoGap = args.frameParams.logoGap * g.scale;
-        const textW = line.length * fontSize * 0.55;
-        const groupW = logoW + logoGap + textW;
+        const logoGap = line ? args.frameParams.logoGap * g.scale : 0;
+        const fitted = fitLine(args, g, line, fontSize, "700", g.canvasW - 48 * g.scale - logoW - logoGap);
+        const groupW = logoW + logoGap + fitted.width;
         const startX = centerX - groupW / 2;
-        const baselineY = cursorY + fontSize;
         lines.push(svgContainedImage(logo.href, startX, baselineY - logoH, logoW, logoH));
-        lines.push(text(startX + logoW + logoGap, baselineY, line, fontSize, "700", readable.textColor, "start"));
+        if (line) lines.push(text(args.frameParams.fontFamily, startX + logoW + logoGap, baselineY, fitted.text, fitted.fontSize, "700", readable.textColor, "start", undefined, fitted.textLength));
       } else {
-        lines.push(text(centerX, cursorY + fontSize, line, fontSize, "700", readable.textColor, "middle"));
+        lines.push(fittedText(args, g, centerX, baselineY, line, fontSize, "700", readable.textColor, g.canvasW - 48 * g.scale, "middle"));
       }
-      cursorY += fontSize;
+      cursorY += rowHeight;
     });
   }
   return closeTemplate(lines);
@@ -93,7 +93,7 @@ export function buildClassicBottomSvg(args: SvgArgs) {
 export function buildMinimalCornerSvg(args: SvgArgs) {
   const g = base(args, "#ffffff");
   const margin = Math.max(g.canvasW * 0.04, g.canvasW * (args.frameParams.minTopBottomMargin / 100));
-  const label = cameraLabel(args.exif, args.config) || paramsLine(args.exif, "  /  ");
+  const label = brandLine(args.exif, args.config) || (args.config.showParams ? paramsLine(args.exif, "  /  ") : "");
   const size = Math.max(9 * g.scale, args.frameParams.fontSize * g.scale);
   const logoH = args.logo && args.config.showLogo ? minimalCornerLogoHeight(args, g.scale) : 0;
   const watermarkContentH = Math.max(logoH, label ? size : 0);
@@ -120,7 +120,13 @@ export function buildMinimalCornerSvg(args: SvgArgs) {
       const logoW = logoH * args.logo.aspectRatio;
       lines.push(svgContainedImage(args.logo.href, right - logoW, watermarkTop, logoW, logoH));
     } else if (label) {
-      lines.push(text(right, watermarkTop + size, label, size, "600", args.frameParams.textColor || "#111827", "end"));
+      const readable = resolveReadableTextAndDivider({
+        autoTextContrast: args.frameParams.autoTextContrast,
+        averageLuminance: 255,
+        fallbackTextColor: args.frameParams.textColor,
+        fallbackDividerColor: args.frameParams.dividerColor,
+      });
+      lines.push(fittedText(args, g, right, watermarkTop + size, label, size, "600", readable.textColor, Math.max(0, right - placed.x), "end"));
     }
   }
   return closeTemplate(lines);
@@ -136,14 +142,7 @@ export function buildCinematicSvg(args: SvgArgs) {
   if (g.watermarkActive) {
     const size = Math.max(11 * g.scale, args.frameParams.fontSize * g.scale);
     const y = g.canvasH - bottomBarH / 2;
-    const left = brandLine(args.exif, args.config);
-    const right = args.config.showParams ? paramsLine(args.exif, "  ·  ") : "";
-    if (args.logo && args.config.showLogo) {
-      const logoH = logoHeight(args, g.scale, size);
-      lines.push(svgContainedImage(args.logo.href, 32 * g.scale, y - logoH / 2, logoH * args.logo.aspectRatio, logoH));
-      if (left) lines.push(text(32 * g.scale + logoH * args.logo.aspectRatio + args.frameParams.logoGap * g.scale, y, left, size, "600", args.frameParams.textColor || "#f5f5f5", "start", "middle"));
-    } else if (left) lines.push(text(32 * g.scale, y, left, size, "600", args.frameParams.textColor || "#f5f5f5", "start", "middle"));
-    if (right) lines.push(text(g.canvasW - 32 * g.scale, y, right, size, "400", args.frameParams.textColor || "#f5f5f5", "end", "middle"));
+    cinemaMetadata(lines, args, g, y, size);
   }
   return closeTemplate(lines);
 }
@@ -162,13 +161,7 @@ export function buildCinemaScopeSvg(args: SvgArgs) {
   lines.push(`<rect width="${g.canvasW}" height="${g.canvasH}" fill="#000000"/>`, photoElement(args, g, placed.x, placed.y, placed.w, placed.h));
   if (g.watermarkActive && bottomBarH > 0) {
     const y = g.canvasH - bottomBarH / 2;
-    const left = brandLine(args.exif, args.config);
-    const right = args.config.showParams ? paramsLine(args.exif, "  ·  ") : "";
-    if (args.logo && args.config.showLogo) {
-      lines.push(svgContainedImage(args.logo.href, 32 * g.scale, y - logoH / 2, logoH * args.logo.aspectRatio, logoH));
-      if (left) lines.push(text(32 * g.scale + logoH * args.logo.aspectRatio + args.frameParams.logoGap * g.scale, y, left, size, "600", args.frameParams.textColor || "#f5f5f5", "start", "middle"));
-    } else if (left) lines.push(text(32 * g.scale, y, left, size, "600", args.frameParams.textColor || "#f5f5f5", "start", "middle"));
-    if (right) lines.push(text(g.canvasW - 32 * g.scale, y, right, size, "400", args.frameParams.textColor || "#f5f5f5", "end", "middle"));
+    cinemaMetadata(lines, args, g, y, size);
   }
   return closeTemplate(lines);
 }
@@ -182,11 +175,16 @@ export function buildCropMarksSvg(args: SvgArgs) {
   if (g.watermarkActive) {
     cropMarks(lines, placed.x, placed.y, placed.w, placed.h, g.scale);
     const stripY = placed.y + placed.h + 40 * g.scale;
-    ["#00b0f0", "#e83e8c", "#ffe600", "#0a0a0a"].forEach((c, i) => lines.push(`<rect x="${placed.x + i * 27 * g.scale}" y="${stripY}" width="${24 * g.scale}" height="${24 * g.scale}" fill="${c}"/>`));
-    const label = cameraLabel(args.exif, args.config) || cleanDisplayText(args.exif.lens);
-    if (label) lines.push(text(placed.x + 118 * g.scale, stripY + 12 * g.scale, label, Math.max(10 * g.scale, (args.frameParams.fontSize - 1) * g.scale), "400", "#404040", "start", "middle"));
+    const label = cameraLabel(args.exif, args.config) || (args.config.showLens ? cleanDisplayText(args.exif.lens) : "");
     const params = args.config.showParams ? paramsLine(args.exif, "  ·  ") : "";
-    if (params) lines.push(text(placed.x + placed.w, stripY + 12 * g.scale, params, Math.max(10 * g.scale, (args.frameParams.fontSize - 1) * g.scale), "400", "#404040", "end", "middle"));
+    const size = Math.max(10 * g.scale, (args.frameParams.fontSize - 1) * g.scale);
+    const labelW = lineWidth(args, label, size, "400"), paramsW = lineWidth(args, params, size, "400");
+    const stripW = Math.min(g.canvasW - margin * 2, Math.max(placed.w, 118 * g.scale + labelW + paramsW + 16 * g.scale));
+    const stripX = placed.x - (stripW - placed.w) / 2;
+    ["#00b0f0", "#e83e8c", "#ffe600", "#0a0a0a"].forEach((c, i) => lines.push(`<rect x="${stripX + i * 27 * g.scale}" y="${stripY}" width="${24 * g.scale}" height="${24 * g.scale}" fill="${c}"/>`));
+    const widths = columnWidths(stripW - 118 * g.scale, labelW, paramsW, 16 * g.scale);
+    if (label) lines.push(fittedText(args, g, stripX + 118 * g.scale, stripY + 12 * g.scale, label, size, "400", "#404040", widths.left, "start", "middle"));
+    if (params) lines.push(fittedText(args, g, stripX + stripW, stripY + 12 * g.scale, params, size, "400", "#404040", widths.right, "end", "middle"));
   }
   return closeTemplate(lines);
 }
@@ -203,7 +201,7 @@ export function buildContactSheetSvg(args: SvgArgs) {
   if (g.watermarkActive) {
     const captionTop = placed.y + placed.h + g.canvasH * 0.025;
     const size = Math.max(11 * g.scale, args.frameParams.fontSize * 1.05 * g.scale);
-    lines.push(text(placed.x, captionTop + size, "→ FRAME 24A", size, "700", "#f5f5f5"));
+    lines.push(text(args.frameParams.fontFamily, placed.x, captionTop + size, "→ FRAME 24A", size, "700", "#f5f5f5"));
   }
   return closeTemplate(lines);
 }
@@ -237,7 +235,7 @@ export function buildDarkroomProofSvg(args: SvgArgs) {
     const sx = placed.x, sy = placed.y + placed.h + g.canvasH * 0.055;
     lines.push(`<g transform="translate(${sx} ${sy}) rotate(-8)">`);
     lines.push(`<rect x="${-6 * g.scale}" y="${-stampSize * 0.95}" width="${stampSize * 4.1}" height="${stampSize * 1.25}" fill="none" stroke="#b22222" stroke-width="${2 * g.scale}"/>`);
-    lines.push(text(0, 0, "PROOF", stampSize, "900", "#b22222"));
+    lines.push(text(args.frameParams.fontFamily, 0, 0, "PROOF", stampSize, "900", "#b22222"));
     lines.push(`</g>`);
   }
   return closeTemplate(lines);
@@ -271,28 +269,46 @@ function buildBottomBarSvg(args: SvgArgs, mode: "classic-bottom" | "magazine") {
     : Math.max(g.canvasW * 0.06, g.canvasW * (args.frameParams.minTopBottomMargin / 100));
   const topMargin = compact ? Math.max(g.canvasH * 0.02, margin * 0.7) : g.canvasH * 0.06;
   const bottomSafety = compact ? g.canvasH * 0.01 : g.canvasH * 0.1;
-  const barH = g.watermarkActive ? scaledBarH(args, g, compact ? g.canvasH * 0.07 : g.canvasH * 0.14) : g.canvasH * 0.04;
-  const photoArea = { x: margin, y: topMargin, w: g.canvasW - margin * 2, h: g.canvasH - topMargin - bottomSafety - barH };
-  const placed = fitPhoto(compact ? widthTunablePhotoArea(args, photoArea) : tunablePhotoArea(args, photoArea), g.effectiveW, g.effectiveH);
+  const label = cameraLabel(args.exif, args.config);
+  const params = args.config.showParams ? paramsLine(args.exif, "  /  ") : "";
+  const size = Math.max(11 * g.scale, args.frameParams.fontSize * g.scale);
+  const labelSize = compact ? size * 1.35 : size;
+  const logo = args.logo && args.config.showLogo ? args.logo : null;
+  const logoH = logo ? inlineLogoHeight(args, g.scale, labelSize) : 0;
+  const baselineRatio = compact ? 0.55 : 0.35;
+  let barH = g.watermarkActive
+    ? Math.max(scaledBarH(args, g, compact ? g.canvasH * 0.07 : g.canvasH * 0.14), (Math.max(label ? labelSize : 0, logoH) + 8 * g.scale) / baselineRatio)
+    : g.canvasH * 0.04;
+  const placePhoto = () => {
+    const area = { x: margin, y: topMargin, w: g.canvasW - margin * 2, h: Math.max(1, g.canvasH - topMargin - bottomSafety - barH) };
+    return fitPhoto(compact ? widthTunablePhotoArea(args, area) : tunablePhotoArea(args, area), g.effectiveW, g.effectiveH);
+  };
+  let placed = placePhoto();
+  const portraitPhotoLayout = isPortraitPhoto(args.photoW, args.photoH);
+  const stackMetadata = compact && !portraitPhotoLayout && shouldStackMetadata(placed.w, g.canvasW);
+  const rowAdvance = Math.max(size * 1.5, 18 * g.scale);
+  if (g.watermarkActive && stackMetadata && params) {
+    barH = Math.max(barH, (rowAdvance + size * 0.3 + 8 * g.scale) / (1 - baselineRatio));
+    placed = placePhoto();
+  }
   const lines = root(g);
   lines.push(`<rect width="${g.canvasW}" height="${g.canvasH}" fill="${backgroundFill(args.frameParams)}"/>`);
   lines.push(photoElement(args, g, placed.x, placed.y, placed.w, placed.h));
   if (g.watermarkActive) {
-    const y = placed.y + placed.h + barH * (compact ? 0.55 : 0.35);
-    const label = cameraLabel(args.exif, args.config);
-    const params = args.config.showParams ? paramsLine(args.exif, "  /  ") : "";
-    const size = Math.max(11 * g.scale, args.frameParams.fontSize * g.scale);
-    const portraitPhotoLayout = isPortraitPhoto(args.photoW, args.photoH);
+    const y = placed.y + placed.h + barH * baselineRatio;
     const watermarkX = portraitPhotoLayout ? Math.max(24 * g.scale, g.canvasW * 0.03) : placed.x;
-    const stackMetadata = compact && !portraitPhotoLayout && shouldStackMetadata(placed.w, g.canvasW);
-    if (args.logo && args.config.showLogo) {
-      const labelSize = mode === "magazine" ? size * 1.35 : size;
-      lines.push(inlineLogoAndText(args.logo, watermarkX, y - labelSize, labelSize, label, labelSize, args.frameParams.textColor || "#1f2937", "start", g.scale, args.frameParams.logoSize, args.frameParams.logoGap));
-    } else if (label) lines.push(text(watermarkX, y, label, mode === "magazine" ? size * 1.35 : size, "700", args.frameParams.textColor || "#1f2937"));
+    const right = portraitPhotoLayout ? g.canvasW - watermarkX : placed.x + placed.w;
+    const logoW = logoH * (logo?.aspectRatio ?? 0);
+    const labelX = watermarkX + logoW + (logo && label ? args.frameParams.logoGap * g.scale : 0);
+    const widths = stackMetadata
+      ? { left: right - labelX, right: right - watermarkX }
+      : columnWidths(right - labelX, lineWidth(args, label, labelSize, "700"), lineWidth(args, params, size, "500"), 16 * g.scale);
+    const fill = args.frameParams.textColor || "#1f2937";
+    if (logo) lines.push(svgContainedImage(logo.href, watermarkX, y - logoH, logoW, logoH));
+    if (label) lines.push(fittedText(args, g, labelX, y, label, labelSize, "700", fill, widths.left));
     if (params) {
-      const paramsY = stackMetadata ? y + Math.max(size * 1.5, 18 * g.scale) : y;
-      const paramsX = portraitPhotoLayout ? g.canvasW - watermarkX : placed.x + placed.w;
-      lines.push(text(stackMetadata ? watermarkX : paramsX, paramsY, params, size, "500", args.frameParams.textColor || "#1f2937", stackMetadata ? "start" : "end"));
+      const paramsY = stackMetadata ? y + rowAdvance : y;
+      lines.push(fittedText(args, g, stackMetadata ? watermarkX : right, paramsY, params, size, "500", fill, widths.right, stackMetadata ? "start" : "end"));
     }
   }
   return closeTemplate(lines);
@@ -415,31 +431,45 @@ function minimalCornerLogoHeight(args: SvgArgs, scale: number) {
   return Math.max(12 * scale, args.frameParams.logoSize * scale * 1.15);
 }
 
-function inlineLogoAndText(
-  logo: SvgLogoAsset,
-  centerX: number,
-  cursorY: number,
-  fontSize: number,
-  line: string,
-  textSize: number,
-  fill: string,
-  anchor: "start" | "middle" | "end",
-  scale: number,
-  logoSize: number,
-  gap: number,
-) {
+function inlineLogoHeight(args: SvgArgs, scale: number, fontSize: number) {
   const logoFontScale = Math.max(0.5, fontSize / (WATERMARK_LAYOUT_SPEC.logoFontScaleBase * scale));
-  const logoH = Math.max(12 * scale, logoSize * WATERMARK_LAYOUT_SPEC.logoVisualScale * logoFontScale * scale);
-  const logoW = logoH * logo.aspectRatio;
-  const estimatedTextW = line.length * textSize * 0.55;
-  const inlineGap = line ? gap * scale : 0;
-  const totalW = logoW + inlineGap + estimatedTextW;
-  const startX = anchor === "middle" ? centerX - totalW / 2 : centerX;
-  const baselineY = cursorY + fontSize;
-  const logoY = Math.max(cursorY, baselineY + fontSize * WATERMARK_LAYOUT_SPEC.logoBaselineOffsetRatio - logoH);
-  const parts = [svgContainedImage(logo.href, startX, logoY, logoW, logoH)];
-  if (line) parts.push(text(startX + logoW + inlineGap, baselineY, line, textSize, "700", fill, "start"));
-  return parts.join("\n");
+  return Math.max(12 * scale, args.frameParams.logoSize * WATERMARK_LAYOUT_SPEC.logoVisualScale * logoFontScale * scale);
+}
+
+function lineWidth(args: SvgArgs, value: string, size: number, weight: string) {
+  return measureSvgText(value, { family: args.frameParams.fontFamily, fontSize: size, weight: Number(weight) }).width;
+}
+
+function fitLine(args: SvgArgs, g: ReturnType<typeof base>, value: string, size: number, weight: string, maxWidth: number) {
+  return fitSvgText(value, { family: args.frameParams.fontFamily, fontSize: size, weight: Number(weight) }, Math.max(0, maxWidth), Math.min(size, 10 * g.scale));
+}
+
+function fittedText(args: SvgArgs, g: ReturnType<typeof base>, x: number, y: number, value: string, size: number, weight: string, fill: string, maxWidth: number, anchor: "start" | "middle" | "end" = "start", baseline?: "middle") {
+  const fitted = fitLine(args, g, value, size, weight, maxWidth);
+  return text(args.frameParams.fontFamily, x, y, fitted.text, fitted.fontSize, weight, fill, anchor, baseline, fitted.textLength);
+}
+
+function columnWidths(available: number, left: number, right: number, gap: number) {
+  const contentW = Math.max(0, available - (left && right ? gap : 0));
+  const rightW = Math.min(right, Math.max(contentW / 2, contentW - left));
+  return { left: Math.max(0, contentW - rightW), right: rightW };
+}
+
+function cinemaMetadata(lines: string[], args: SvgArgs, g: ReturnType<typeof base>, y: number, size: number) {
+  const left = brandLine(args.exif, args.config);
+  const right = args.config.showParams ? paramsLine(args.exif, "  ·  ") : "";
+  let leftX = 32 * g.scale;
+  const rightX = g.canvasW - 32 * g.scale;
+  if (args.logo && args.config.showLogo) {
+    const logoH = logoHeight(args, g.scale, size);
+    const logoW = logoH * args.logo.aspectRatio;
+    lines.push(svgContainedImage(args.logo.href, leftX, y - logoH / 2, logoW, logoH));
+    leftX += logoW + args.frameParams.logoGap * g.scale;
+  }
+  const widths = columnWidths(rightX - leftX, lineWidth(args, left, size, "600"), lineWidth(args, right, size, "400"), 16 * g.scale);
+  const fill = args.frameParams.textColor || "#f5f5f5";
+  if (left) lines.push(fittedText(args, g, leftX, y, left, size, "600", fill, widths.left, "start", "middle"));
+  if (right) lines.push(fittedText(args, g, rightX, y, right, size, "400", fill, widths.right, "end", "middle"));
 }
 
 function root(g: ReturnType<typeof base>) {
@@ -455,9 +485,11 @@ function closeTemplate(lines: string[]): string {
   return lines.join("\n");
 }
 
-function text(x: number, y: number, value: string, size: number, weight: string, fill: string, anchor: "start" | "middle" | "end" = "start", baseline?: "middle") {
+function text(family: WatermarkFontFamily, x: number, y: number, value: string, size: number, weight: string, fill: string, anchor: "start" | "middle" | "end" = "start", baseline?: "middle", textLength?: number) {
   const dominant = baseline ? ` dominant-baseline="${baseline}"` : "";
-  return `<text x="${x}" y="${y}" text-anchor="${anchor}"${dominant} font-weight="${weight}" font-size="${size}" fill="${fill}">${xmlEscape(value)}</text>`;
+  const length = textLength === undefined ? "" : ` textLength="${textLength}" lengthAdjust="spacingAndGlyphs"`;
+  const content = svgTextContent(value, { family, fontSize: size, weight: Number(weight) }, { x, anchor, textLength });
+  return `<text x="${x}" y="${y}" text-anchor="${anchor}"${dominant} font-weight="${weight}" font-size="${size}" fill="${fill}"${length}>${content}</text>`;
 }
 
 function brandLine(exif: ExifData, config: TemplateConfig) {

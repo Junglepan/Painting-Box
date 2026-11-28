@@ -3,6 +3,7 @@ import type { ExifData, FrameParams, TemplateConfig } from "@/stores/types";
 import { cleanDisplayText, formatTakenAt, sanitizeCustomLines } from "../classic-bottom";
 import { getCanvasRatio } from "../renderer-utils";
 import { closeSvg, SVG_PHOTO_PLACEHOLDER, applySvgMainImageRatio, svgContainedImage, svgFontFamily, svgImage, xmlEscape, type SvgLogoAsset } from "./shared";
+import { fitSvgText, fittedTextAttributes, svgTextContent } from "./text-layout";
 
 const TOP_BAR_RATIO = 0.08;
 const BOTTOM_BAR_RATIO = 0.13;
@@ -50,6 +51,7 @@ export function buildFilmStripSvg(
   if (!watermarkActive) return closeSvg(lines);
 
   const fontSize = Math.max(10 * scale, frameParams.fontSize * scale);
+  const fit = (value: string, size: number, weight: number, width: number) => fitSvgText(value, { family: frameParams.fontFamily, fontSize: size, weight }, width, 9 * scale);
   const textColor = frameParams.textColor || "#f5f5f5";
   const camera = config.showCamera ? normalizeModel(exif.camera.make, exif.camera.model) : "";
   const lens = config.showLens ? cleanDisplayText(exif.lens) : "";
@@ -59,9 +61,12 @@ export function buildFilmStripSvg(
     if (logo && config.showLogo) {
       const logoH = Math.max(10 * scale, fontSize);
       lines.push(svgContainedImage(logo.href, px, topBarH / 2 - logoH / 2, logoH * logo.aspectRatio, logoH));
-      lines.push(`<text x="${px + logoH * logo.aspectRatio + frameParams.logoGap * scale}" y="${topBarH / 2}" dominant-baseline="middle" font-family="${fontFamily}" font-weight="600" font-size="${Math.max(9 * scale, fontSize - 2 * scale)}" fill="${textColor}" opacity="0.8">${xmlEscape(topLabel)}</text>`);
+      const textX = px + logoH * logo.aspectRatio + frameParams.logoGap * scale;
+      const fitted = fit(topLabel, Math.max(9 * scale, fontSize - 2 * scale), 600, canvasW - px - textX);
+      lines.push(`<text x="${textX}" y="${topBarH / 2}" dominant-baseline="middle" font-family="${fontFamily}" font-weight="600" ${fittedTextAttributes(fitted)} fill="${textColor}" opacity="0.8">${svgTextContent(fitted.text, { family: frameParams.fontFamily, fontSize: fitted.fontSize, weight: 600 }, { x: textX, anchor: "start", textLength: fitted.textLength })}</text>`);
     } else {
-      lines.push(`<text x="${px}" y="${topBarH / 2}" dominant-baseline="middle" font-family="${fontFamily}" font-weight="600" font-size="${Math.max(9 * scale, fontSize - 2 * scale)}" fill="${textColor}" opacity="0.8">${xmlEscape(topLabel)}</text>`);
+      const fitted = fit(topLabel, Math.max(9 * scale, fontSize - 2 * scale), 600, canvasW - px * 2);
+      lines.push(`<text x="${px}" y="${topBarH / 2}" dominant-baseline="middle" font-family="${fontFamily}" font-weight="600" ${fittedTextAttributes(fitted)} fill="${textColor}" opacity="0.8">${svgTextContent(fitted.text, { family: frameParams.fontFamily, fontSize: fitted.fontSize, weight: 600 }, { x: px, anchor: "start", textLength: fitted.textLength })}</text>`);
     }
   }
 
@@ -70,12 +75,15 @@ export function buildFilmStripSvg(
   const params = config.showParams ? buildParams(exif) : "";
   const dateLine = config.showDate ? formatTakenAt(exif.takenAt, config.dateFormat) : "";
   const customLines = sanitizeCustomLines(config.customLines);
-  if (params) {
-    lines.push(`<text x="${canvasW - margin}" y="${barCenterY - fontSize * 0.55}" text-anchor="end" dominant-baseline="middle" font-family="${fontFamily}" font-weight="400" font-size="${fontSize}" fill="${textColor}">${xmlEscape(params)}</text>`);
-  }
   const detail = [dateLine, ...customLines].filter(Boolean).join("  ·  ");
+  const rowOffset = fontSize * (params && /\p{Script=Han}/u.test(detail) ? 0.75 : 0.55);
+  if (params) {
+    const fitted = fit(params, fontSize, 400, canvasW - margin * 2);
+    lines.push(`<text x="${canvasW - margin}" y="${barCenterY - rowOffset}" text-anchor="end" dominant-baseline="middle" font-family="${fontFamily}" font-weight="400" ${fittedTextAttributes(fitted)} fill="${textColor}">${svgTextContent(fitted.text, { family: frameParams.fontFamily, fontSize: fitted.fontSize, weight: 400 }, { x: canvasW - margin, anchor: "end", textLength: fitted.textLength })}</text>`);
+  }
   if (detail) {
-    lines.push(`<text x="${canvasW - margin}" y="${barCenterY + fontSize * 0.55}" text-anchor="end" dominant-baseline="middle" font-family="${fontFamily}" font-weight="400" font-size="${Math.max(9 * scale, fontSize - 2 * scale)}" fill="${textColor}" opacity="0.7">${xmlEscape(detail)}</text>`);
+    const fitted = fit(detail, Math.max(9 * scale, fontSize - 2 * scale), 400, canvasW - margin * 2);
+    lines.push(`<text x="${canvasW - margin}" y="${barCenterY + rowOffset}" text-anchor="end" dominant-baseline="middle" font-family="${fontFamily}" font-weight="400" ${fittedTextAttributes(fitted)} fill="${textColor}" opacity="0.7">${svgTextContent(fitted.text, { family: frameParams.fontFamily, fontSize: fitted.fontSize, weight: 400 }, { x: canvasW - margin, anchor: "end", textLength: fitted.textLength })}</text>`);
   }
 
   return closeSvg(lines);

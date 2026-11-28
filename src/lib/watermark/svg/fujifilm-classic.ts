@@ -2,7 +2,8 @@ import { normalizeModel } from "@/lib/exif/brand";
 import type { ExifData, FrameParams, TemplateConfig } from "@/stores/types";
 import { cleanDisplayText, formatTakenAt, sanitizeCustomLines } from "../classic-bottom";
 import { fitPhoto, getCanvasRatio, paramsLine } from "../renderer-utils";
-import { applySvgWidthRatio, closeSvg, isPortraitPhoto, makeSvgResponsive, shouldStackMetadata, SVG_PHOTO_PLACEHOLDER, svgFontFamily, svgImage, xmlEscape } from "./shared";
+import { applySvgWidthRatio, closeSvg, isPortraitPhoto, makeSvgResponsive, shouldStackMetadata, SVG_PHOTO_PLACEHOLDER, svgFontFamily, svgImage } from "./shared";
+import { fitSvgText, fittedTextAttributes, measureSvgText, svgTextContent } from "./text-layout";
 
 export const FUJI_PHOTO_PLACEHOLDER = SVG_PHOTO_PLACEHOLDER;
 
@@ -57,23 +58,32 @@ export function buildFujifilmClassicSvg(
   const paramsSize = Math.max(13 * scale, frameParams.fontSize * 1.2 * scale);
   const detailGap = Math.max(20 * scale, frameParams.fontSize * 1.6 * scale);
   const detailBaseline = wordmarkBaseline + detailGap;
+  const rightX = portraitPhotoLayout ? canvasW - watermarkX : placed.x + placed.w;
+  const params = config.showParams ? paramsLine(exif, "  /  ") : "";
+  const date = config.showDate ? formatTakenAt(exif.takenAt, config.dateFormat) : "";
+  const stackMetadata = !portraitPhotoLayout && shouldStackMetadata(placed.w, canvasW);
+  const availableWidth = Math.max(0, rightX - watermarkX);
+  const style = (fontSize: number, weight: number) => ({ family: frameParams.fontFamily, fontSize, weight });
+  const rightWidth = stackMetadata ? availableWidth : Math.min(availableWidth * 0.45, Math.max(measureSvgText(params, style(paramsSize, 700)).width, measureSvgText(date, style(detailSize, 500)).width));
+  const leftWidth = stackMetadata || !rightWidth ? availableWidth : Math.max(0, availableWidth - rightWidth - 16 * scale);
+  const wordmark = fitSvgText("FUJIFILM", style(wordmarkSize, 900), Math.max(0, leftWidth - Math.min(60 * scale, leftWidth * 0.35)), 14 * scale);
 
-  lines.push(`<text x="${watermarkX}" y="${wordmarkBaseline}" font-family="${fontFamily}" font-weight="900" font-size="${wordmarkSize}" fill="${FUJI_GREEN}">FUJIFILM</text>`);
+  lines.push(`<text x="${watermarkX}" y="${wordmarkBaseline}" font-family="${fontFamily}" font-weight="900" ${fittedTextAttributes(wordmark)} fill="${FUJI_GREEN}">${svgTextContent(wordmark.text, { family: frameParams.fontFamily, fontSize: wordmark.fontSize, weight: 900 }, { x: watermarkX, anchor: "start", textLength: wordmark.textLength })}</text>`);
 
-  // Film simulation pill — approximate FUJIFILM advance width for placement
-  // (consistent across browser + resvg since both use the same formula, not measureText).
   const customLines = sanitizeCustomLines(config.customLines);
   const sim = (customLines[0] || "CLASSIC CHROME").toUpperCase();
   const pillSize = Math.max(10 * scale, (frameParams.fontSize - 1) * scale);
-  const approxWordW = wordmarkSize * 0.62 * 8.0;
-  const pillW = pillSize * sim.length * 0.62 + pillSize * 1.4;
+  const pillPadding = pillSize * 1.4;
+  const pillGap = pillSize * 0.9;
+  const fittedSim = fitSvgText(sim, style(pillSize, 700), Math.max(0, leftWidth - wordmark.width - pillGap - pillPadding), 9 * scale);
+  const pillW = fittedSim.width + pillPadding;
   const pillH = pillSize * 1.9;
-  const pillX = watermarkX + approxWordW + pillSize * 0.9;
+  const pillX = watermarkX + wordmark.width + pillGap;
   const pillY = wordmarkBaseline - pillH * 0.78;
   const r = pillH / 2;
   lines.push(`<g>`);
   lines.push(`  <rect x="${pillX}" y="${pillY}" width="${pillW}" height="${pillH}" rx="${r}" ry="${r}" fill="${FUJI_GREEN}"/>`);
-  lines.push(`  <text x="${pillX + pillW / 2}" y="${pillY + pillH / 2 + pillSize * 0.35}" text-anchor="middle" font-family="${fontFamily}" font-weight="700" font-size="${pillSize}" fill="#ffffff">${xmlEscape(sim)}</text>`);
+  lines.push(`  <text x="${pillX + pillW / 2}" y="${pillY + pillH / 2 + fittedSim.fontSize * 0.35}" text-anchor="middle" font-family="${fontFamily}" font-weight="700" ${fittedTextAttributes(fittedSim)} fill="#ffffff">${svgTextContent(fittedSim.text, { family: frameParams.fontFamily, fontSize: fittedSim.fontSize, weight: 700 }, { x: pillX + pillW / 2, anchor: "middle", textLength: fittedSim.textLength })}</text>`);
   lines.push(`</g>`);
 
   // Camera + lens detail
@@ -83,26 +93,25 @@ export function buildFujifilmClassicSvg(
   let lowerBaseline = wordmarkBaseline;
   if (detail) {
     lowerBaseline = detailBaseline;
-    lines.push(`<text x="${watermarkX}" y="${lowerBaseline}" font-family="${fontFamily}" font-weight="500" font-size="${detailSize}" fill="${FUJI_MUTED}">${xmlEscape(detail)}</text>`);
+    const fitted = fitSvgText(detail, style(detailSize, 500), leftWidth, 9 * scale);
+    lines.push(`<text x="${watermarkX}" y="${lowerBaseline}" font-family="${fontFamily}" font-weight="500" ${fittedTextAttributes(fitted)} fill="${FUJI_MUTED}">${svgTextContent(fitted.text, { family: frameParams.fontFamily, fontSize: fitted.fontSize, weight: 500 }, { x: watermarkX, anchor: "start", textLength: fitted.textLength })}</text>`);
   }
 
   // Right: params + date
-  const rightX = portraitPhotoLayout ? canvasW - watermarkX : placed.x + placed.w;
-  const params = config.showParams ? paramsLine(exif, "  /  ") : "";
-  const date = config.showDate ? formatTakenAt(exif.takenAt, config.dateFormat) : "";
-  const stackMetadata = !portraitPhotoLayout && shouldStackMetadata(placed.w, canvasW);
   if (params) {
     const paramsY = stackMetadata ? lowerBaseline + detailGap : wordmarkBaseline;
     const anchor = stackMetadata ? "" : ` text-anchor="end"`;
     const x = stackMetadata ? watermarkX : rightX;
-    lines.push(`<text x="${x}" y="${paramsY}"${anchor} font-family="${fontFamily}" font-weight="700" font-size="${paramsSize}" fill="${FUJI_INK}">${xmlEscape(params)}</text>`);
+    const fitted = fitSvgText(params, style(paramsSize, 700), rightWidth, 9 * scale);
+    lines.push(`<text x="${x}" y="${paramsY}"${anchor} font-family="${fontFamily}" font-weight="700" ${fittedTextAttributes(fitted)} fill="${FUJI_INK}">${svgTextContent(fitted.text, { family: frameParams.fontFamily, fontSize: fitted.fontSize, weight: 700 }, { x: x, anchor: stackMetadata ? "start" : "end", textLength: fitted.textLength })}</text>`);
     lowerBaseline = Math.max(lowerBaseline, paramsY);
   }
   if (date) {
     const dateY = stackMetadata ? lowerBaseline + detailGap : detailBaseline;
     const anchor = stackMetadata ? "" : ` text-anchor="end"`;
     const x = stackMetadata ? watermarkX : rightX;
-    lines.push(`<text x="${x}" y="${dateY}"${anchor} font-family="${fontFamily}" font-weight="500" font-size="${detailSize}" fill="${FUJI_MUTED}">${xmlEscape(date)}</text>`);
+    const fitted = fitSvgText(date, style(detailSize, 500), rightWidth, 9 * scale);
+    lines.push(`<text x="${x}" y="${dateY}"${anchor} font-family="${fontFamily}" font-weight="500" ${fittedTextAttributes(fitted)} fill="${FUJI_MUTED}">${svgTextContent(fitted.text, { family: frameParams.fontFamily, fontSize: fitted.fontSize, weight: 500 }, { x: x, anchor: stackMetadata ? "start" : "end", textLength: fitted.textLength })}</text>`);
   }
 
   return closeSvg(lines);

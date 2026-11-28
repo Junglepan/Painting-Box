@@ -6,11 +6,12 @@ import { usePhotoStore } from "@/stores/photo-store";
 import { useTemplateStore } from "@/stores/template-store";
 import { EMPTY_EXIF, effectiveShowWatermark } from "@/stores/types";
 import type { ExifData } from "@/stores/types";
-import { makeSvgResponsive, svgAspectRatio, svgDataUrl, type SvgLogoAsset } from "@/lib/watermark/svg/shared";
+import { svgAspectRatio, svgDataUrl, type SvgLogoAsset } from "@/lib/watermark/svg/shared";
 import { buildWatermarkSvgTemplate, SVG_TEMPLATE_KINDS } from "@/lib/watermark/svg/templates";
 import { resolvePreviewLogoSelection } from "@/lib/watermark/classic-bottom";
 import { getLogoSvg } from "@/lib/tauri/logo";
 import { loadSampleImage } from "@/lib/assets";
+import { InlineSvgPreview } from "./inline-svg-preview";
 
 // Branding data used when no photo is selected.
 const MOCK_EXIF: ExifData = {
@@ -31,8 +32,6 @@ export function PreviewPane() {
   );
   const { currentKind, frameParams, config } = useTemplateStore();
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const displayedSvgUrlRef = useRef<string | null>(null);
-  const [svgPreviewUrl, setSvgPreviewUrl] = useState<string | null>(null);
   const [svgLogoAsset, setSvgLogoAsset] = useState<SvgLogoAsset | null | undefined>(undefined);
   const [mockImageHref, setMockImageHref] = useState<string | null>(null);
 
@@ -112,52 +111,6 @@ export function PreviewPane() {
     );
   }, [currentKind, selected, config, frameParams, svgLogoAsset, mockImageHref]);
 
-  useEffect(() => {
-    if (!svgString) {
-      if (displayedSvgUrlRef.current) {
-        URL.revokeObjectURL(displayedSvgUrlRef.current);
-        displayedSvgUrlRef.current = null;
-      }
-      setSvgPreviewUrl(null);
-      return;
-    }
-
-    let adopted = false;
-    let cancelled = false;
-    const responsiveSvg = makeSvgResponsive(svgString);
-    const nextUrl = URL.createObjectURL(new Blob([responsiveSvg], { type: "image/svg+xml" }));
-    const image = new Image();
-    image.onload = () => {
-      if (cancelled) {
-        URL.revokeObjectURL(nextUrl);
-        return;
-      }
-      adopted = true;
-      const previousUrl = displayedSvgUrlRef.current;
-      displayedSvgUrlRef.current = nextUrl;
-      setSvgPreviewUrl(nextUrl);
-      if (previousUrl) URL.revokeObjectURL(previousUrl);
-    };
-    image.onerror = () => {
-      if (!adopted) URL.revokeObjectURL(nextUrl);
-    };
-    image.src = nextUrl;
-
-    return () => {
-      cancelled = true;
-      if (!adopted) URL.revokeObjectURL(nextUrl);
-    };
-  }, [svgString]);
-
-  useEffect(() => {
-    return () => {
-      if (displayedSvgUrlRef.current) {
-        URL.revokeObjectURL(displayedSvgUrlRef.current);
-        displayedSvgUrlRef.current = null;
-      }
-    };
-  }, []);
-
   // Error state
   if (selected?.previewStatus === "error") {
     return (
@@ -227,12 +180,10 @@ export function PreviewPane() {
         ref={containerRef}
         className="surface-inset relative flex flex-1 items-center justify-center overflow-hidden p-4"
       >
-        {svgPreviewUrl ? (
-          <img
-            src={svgPreviewUrl}
-            alt=""
+        {svgString ? (
+          <InlineSvgPreview
+            svg={svgString}
             className="block h-full w-full object-contain shadow-[0_10px_24px_rgba(148,163,184,0.14)]"
-            draggable={false}
           />
         ) : null}
       </div>

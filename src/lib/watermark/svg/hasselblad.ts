@@ -2,7 +2,8 @@ import { normalizeModel } from "@/lib/exif/brand";
 import type { ExifData, FrameParams, TemplateConfig } from "@/stores/types";
 import { cleanDisplayText, formatTakenAt } from "../classic-bottom";
 import { fitPhoto, getCanvasRatio, paramsLine } from "../renderer-utils";
-import { applySvgWidthRatio, closeSvg, isPortraitPhoto, shouldStackMetadata, SVG_PHOTO_PLACEHOLDER, svgFontFamily, svgImage, xmlEscape } from "./shared";
+import { applySvgWidthRatio, closeSvg, isPortraitPhoto, shouldStackMetadata, SVG_PHOTO_PLACEHOLDER, svgFontFamily, svgImage } from "./shared";
+import { fitSvgText, fittedTextAttributes, measureSvgText, svgTextContent } from "./text-layout";
 
 const HASSY_BG = "#0a0a0a";
 const HASSY_ORANGE = "#ff8a00";
@@ -47,36 +48,44 @@ export function buildHasselbladSvg(
   const captionTop = placed.y + placed.h + canvasH * 0.03;
   const wordSize = Math.max(20 * scale, canvasW * 0.034);
   const wordBaseline = captionTop + wordSize * 0.9;
-  lines.push(`<text x="${watermarkX}" y="${wordBaseline}" font-family="${fontFamily}" font-weight="700" font-size="${wordSize}" letter-spacing="${wordSize * 0.18}" fill="${HASSY_ORANGE}">HASSELBLAD</text>`);
 
   const camera = config.showCamera ? normalizeModel(exif.camera.make, exif.camera.model) : "";
   const lens = config.showLens ? cleanDisplayText(exif.lens) : "";
   const subline = [camera, lens].filter(Boolean).join("  ·  ");
   const detailSize = Math.max(11 * scale, frameParams.fontSize * scale);
   const detailGap = Math.max(20 * scale, frameParams.fontSize * 1.6 * scale);
-  let lowerBaseline = wordBaseline;
-  if (subline) {
-    lowerBaseline = wordBaseline + detailGap;
-    lines.push(`<text x="${watermarkX}" y="${lowerBaseline}" font-family="${fontFamily}" font-weight="400" font-size="${detailSize}" fill="${HASSY_MUTED}">${xmlEscape(subline)}</text>`);
-  }
-
   const rightX = portraitPhotoLayout ? canvasW - watermarkX : placed.x + placed.w;
   const params = config.showParams ? paramsLine(exif, "  /  ") : "";
   const date = config.showDate ? formatTakenAt(exif.takenAt, config.dateFormat) : "";
   const paramsSize = Math.max(13 * scale, frameParams.fontSize * 1.2 * scale);
   const stackMetadata = !portraitPhotoLayout && shouldStackMetadata(placed.w, canvasW);
+  const availableWidth = Math.max(0, rightX - watermarkX);
+  const style = (fontSize: number, weight: number) => ({ family: frameParams.fontFamily, fontSize, weight });
+  const rightWidth = stackMetadata ? availableWidth : Math.min(availableWidth * 0.45, Math.max(measureSvgText(params, style(paramsSize, 500)).width, measureSvgText(date, style(detailSize, 400)).width));
+  const leftWidth = stackMetadata || !rightWidth ? availableWidth : Math.max(0, availableWidth - rightWidth - 16 * scale);
+  const wordmark = fitSvgText("HASSELBLAD", { ...style(wordSize, 700), letterSpacing: wordSize * 0.18 }, leftWidth, 14 * scale);
+  lines.push(`<text x="${watermarkX}" y="${wordBaseline}" font-family="${fontFamily}" font-weight="700" ${fittedTextAttributes(wordmark)} letter-spacing="${wordSize * 0.18}" fill="${HASSY_ORANGE}">${svgTextContent(wordmark.text, { family: frameParams.fontFamily, fontSize: wordmark.fontSize, weight: 700, letterSpacing: wordSize * 0.18 }, { x: watermarkX, anchor: "start", textLength: wordmark.textLength })}</text>`);
+  let lowerBaseline = wordBaseline;
+  if (subline) {
+    lowerBaseline = wordBaseline + detailGap;
+    const fitted = fitSvgText(subline, style(detailSize, 400), leftWidth, 9 * scale);
+    lines.push(`<text x="${watermarkX}" y="${lowerBaseline}" font-family="${fontFamily}" font-weight="400" ${fittedTextAttributes(fitted)} fill="${HASSY_MUTED}">${svgTextContent(fitted.text, { family: frameParams.fontFamily, fontSize: fitted.fontSize, weight: 400 }, { x: watermarkX, anchor: "start", textLength: fitted.textLength })}</text>`);
+  }
+
   if (params) {
     const paramsY = stackMetadata ? lowerBaseline + detailGap : wordBaseline;
     const anchor = stackMetadata ? "" : ` text-anchor="end"`;
     const x = stackMetadata ? watermarkX : rightX;
-    lines.push(`<text x="${x}" y="${paramsY}"${anchor} font-family="${fontFamily}" font-weight="500" font-size="${paramsSize}" fill="${HASSY_INK}">${xmlEscape(params)}</text>`);
+    const fitted = fitSvgText(params, style(paramsSize, 500), rightWidth, 9 * scale);
+    lines.push(`<text x="${x}" y="${paramsY}"${anchor} font-family="${fontFamily}" font-weight="500" ${fittedTextAttributes(fitted)} fill="${HASSY_INK}">${svgTextContent(fitted.text, { family: frameParams.fontFamily, fontSize: fitted.fontSize, weight: 500 }, { x: x, anchor: stackMetadata ? "start" : "end", textLength: fitted.textLength })}</text>`);
     lowerBaseline = Math.max(lowerBaseline, paramsY);
   }
   if (date) {
     const dateY = stackMetadata ? lowerBaseline + detailGap : wordBaseline + detailGap;
     const anchor = stackMetadata ? "" : ` text-anchor="end"`;
     const x = stackMetadata ? watermarkX : rightX;
-    lines.push(`<text x="${x}" y="${dateY}"${anchor} font-family="${fontFamily}" font-weight="400" font-size="${detailSize}" fill="${HASSY_MUTED}">${xmlEscape(date)}</text>`);
+    const fitted = fitSvgText(date, style(detailSize, 400), rightWidth, 9 * scale);
+    lines.push(`<text x="${x}" y="${dateY}"${anchor} font-family="${fontFamily}" font-weight="400" ${fittedTextAttributes(fitted)} fill="${HASSY_MUTED}">${svgTextContent(fitted.text, { family: frameParams.fontFamily, fontSize: fitted.fontSize, weight: 400 }, { x: x, anchor: stackMetadata ? "start" : "end", textLength: fitted.textLength })}</text>`);
   }
   return closeSvg(lines);
 }

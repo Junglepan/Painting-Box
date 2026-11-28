@@ -2,7 +2,8 @@ import { normalizeModel } from "@/lib/exif/brand";
 import type { ExifData, FrameParams, TemplateConfig } from "@/stores/types";
 import { cleanDisplayText, formatTakenAt, sanitizeCustomLines } from "../classic-bottom";
 import { fitPhoto, getCanvasRatio, paramsLine } from "../renderer-utils";
-import { closeSvg, SVG_PHOTO_PLACEHOLDER, applySvgMainImageRatio, svgFontFamily, svgImage, xmlEscape } from "./shared";
+import { closeSvg, SVG_PHOTO_PLACEHOLDER, applySvgMainImageRatio, svgFontFamily, svgImage } from "./shared";
+import { fitSvgText, fittedTextAttributes, svgTextContent } from "./text-layout";
 
 const LEICA_RED = "#e20612";
 const BAR_HEIGHT_RATIO = 0.16;
@@ -47,20 +48,26 @@ export function buildXiaomiLeicaSvg(
   const secondarySize = Math.max(11 * scale, frameParams.fontSize * scale);
   const paramsSize = Math.max(15 * scale, frameParams.fontSize * 1.4 * scale);
   const dateSize = Math.max(10 * scale, (frameParams.fontSize - 1) * scale);
+  const columnWidth = Math.max(0, cx - padding - 14 * scale);
+  const fit = (value: string, fontSize: number, weight: number) => fitSvgText(value, { family: frameParams.fontFamily, fontSize, weight }, columnWidth, 10 * scale);
   if (leftPrimary) {
-    lines.push(`<text x="${padding}" y="${barTop + barH * 0.45}" font-family="${fontFamily}" font-weight="700" font-size="${primarySize}" fill="#1a1a1a">${xmlEscape(leftPrimary)}</text>`);
+    const fitted = fit(leftPrimary, primarySize, 700);
+    lines.push(`<text x="${padding}" y="${barTop + barH * 0.45}" font-family="${fontFamily}" font-weight="700" ${fittedTextAttributes(fitted)} fill="#1a1a1a">${svgTextContent(fitted.text, { family: frameParams.fontFamily, fontSize: fitted.fontSize, weight: 700 }, { x: padding, anchor: "start", textLength: fitted.textLength })}</text>`);
   }
   if (leftSecondary) {
-    lines.push(`<text x="${padding}" y="${barTop + barH * 0.72}" font-family="${fontFamily}" font-weight="500" font-size="${secondarySize}" fill="#7d7d7d">${xmlEscape(leftSecondary)}</text>`);
+    const fitted = fit(leftSecondary, secondarySize, 500);
+    lines.push(`<text x="${padding}" y="${barTop + barH * 0.72}" font-family="${fontFamily}" font-weight="500" ${fittedTextAttributes(fitted)} fill="#7d7d7d">${svgTextContent(fitted.text, { family: frameParams.fontFamily, fontSize: fitted.fontSize, weight: 500 }, { x: padding, anchor: "start", textLength: fitted.textLength })}</text>`);
   }
 
   const params = config.showParams ? paramsLine(exif, "  ") : "";
   const dateLine = config.showDate ? formatTakenAt(exif.takenAt, config.dateFormat) : "";
   if (params) {
-    lines.push(`<text x="${canvasW - padding}" y="${barTop + barH * 0.45}" text-anchor="end" font-family="${fontFamily}" font-weight="700" font-size="${paramsSize}" fill="#1a1a1a">${xmlEscape(params)}</text>`);
+    const fitted = fit(params, paramsSize, 700);
+    lines.push(`<text x="${canvasW - padding}" y="${barTop + barH * 0.45}" text-anchor="end" font-family="${fontFamily}" font-weight="700" ${fittedTextAttributes(fitted)} fill="#1a1a1a">${svgTextContent(fitted.text, { family: frameParams.fontFamily, fontSize: fitted.fontSize, weight: 700 }, { x: canvasW - padding, anchor: "end", textLength: fitted.textLength })}</text>`);
   }
   if (dateLine) {
-    lines.push(`<text x="${canvasW - padding}" y="${barTop + barH * 0.72}" text-anchor="end" font-family="${fontFamily}" font-weight="500" font-size="${dateSize}" fill="#7d7d7d">${xmlEscape(dateLine)}</text>`);
+    const fitted = fit(dateLine, dateSize, 500);
+    lines.push(`<text x="${canvasW - padding}" y="${barTop + barH * 0.72}" text-anchor="end" font-family="${fontFamily}" font-weight="500" ${fittedTextAttributes(fitted)} fill="#7d7d7d">${svgTextContent(fitted.text, { family: frameParams.fontFamily, fontSize: fitted.fontSize, weight: 500 }, { x: canvasW - padding, anchor: "end", textLength: fitted.textLength })}</text>`);
   }
   return closeSvg(lines);
 }

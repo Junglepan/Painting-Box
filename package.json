@@ -8,7 +8,8 @@
     "build": "tsc && vite build",
     "test": "bun test",
     "tauri": "tauri",
-    "bake-svg-fixtures": "bun run scripts/bake-svg-fixtures.ts"
+    "bake-svg-fixtures": "bun run scripts/bake-svg-fixtures.ts",
+    "bake-font-metrics": "bun run scripts/bake-font-metrics.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

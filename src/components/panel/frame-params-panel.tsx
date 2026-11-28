@@ -62,9 +62,9 @@ const FONT_FAMILIES: { value: WatermarkFontFamily; label: string; group?: string
   { value: "inter",            label: "Inter（内置）",      group: "英文" },
   { value: "playfair-display", label: "Playfair Display",   group: "英文" },
   { value: "bebas-neue",       label: "Bebas Neue",         group: "英文" },
-  { value: "arial",            label: "Arial",              group: "英文" },
+  { value: "arial",            label: "Arial（使用 Inter）", group: "英文" },
   { value: "noto-sans-sc",     label: "Noto Sans SC（内置）", group: "中文" },
-  { value: "pingfang-sc",      label: "PingFang SC",        group: "中文" },
+  { value: "pingfang-sc",      label: "苹方（使用 Noto Sans SC）", group: "中文" },
 ];
 
 // All entries are landscape-first (w >= h); portrait toggle flips them.

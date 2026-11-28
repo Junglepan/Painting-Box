@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { buildWatermarkSvgTemplate, SVG_TEMPLATE_KINDS } from "../src/lib/watermark/svg/templates";
 import { getTemplateDefaults } from "../src/stores/template-store";
 import type { ExifData } from "@/stores/types";
+import { buildTypographyFontFixture } from "./bake-typography-font-fixture";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FIXTURES_DIR = join(HERE, "..", "src-tauri", "tests", "fixtures", "svg");
@@ -59,4 +60,5 @@ for (const kind of SVG_TEMPLATE_KINDS) {
   written += 1;
 }
 
-console.log(`baked ${written} SVG fixtures into ${FIXTURES_DIR}`);
+writeFileSync(join(FIXTURES_DIR, "typography-font-runs.svg"), buildTypographyFontFixture(), "utf-8");
+console.log(`baked ${written} template SVG fixtures and mixed font fixture into ${FIXTURES_DIR}`);

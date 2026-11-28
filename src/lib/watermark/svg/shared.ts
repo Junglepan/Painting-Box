@@ -98,14 +98,14 @@ export function svgFontFamily(fontFamily: WatermarkFontFamily): string {
     case "pingfang-sc":
       return "Noto Sans SC Thin, Inter, sans-serif";
     case "playfair-display":
-      return "Playfair Display, Inter, serif";
+      return "Playfair Display, Inter, Noto Sans SC Thin, serif";
     case "bebas-neue":
-      return "Bebas Neue, Inter, sans-serif";
+      return "Bebas Neue, Inter, Noto Sans SC Thin, sans-serif";
     case "arial":
-      return "Inter, sans-serif";
+      return "Inter, Noto Sans SC Thin, sans-serif";
     case "inter":
     default:
-      return "Inter, sans-serif";
+      return "Inter, Noto Sans SC Thin, sans-serif";
   }
 }
 
