@@ -1,24 +1,19 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-/* Inter — bundled font for watermark preview. Files live in public/fonts/.
-   If font files are present, they take priority; otherwise the browser
-   falls back to system Inter or system-ui. */
 @font-face {
   font-family: "Inter";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url("/fonts/inter-regular.woff2") format("woff2"),
-       url("/fonts/inter-regular.ttf") format("truetype");
+  src: url("/fonts/inter-regular.ttf") format("truetype");
 }
 @font-face {
   font-family: "Inter";
   font-style: normal;
   font-weight: 700;
   font-display: swap;
-  src: url("/fonts/inter-bold.woff2") format("woff2"),
-       url("/fonts/inter-bold.ttf") format("truetype");
+  src: url("/fonts/inter-bold.ttf") format("truetype");
 }
 @font-face {
   font-family: "Playfair Display";
@@ -675,5 +670,36 @@
     );
     border-color: rgba(47, 111, 237, 0.35);
     box-shadow: var(--shadow-apple-elevated), var(--ring-selected);
+  }
+
+  .dark .surface-inset,
+  .dark .label-inset,
+  .dark .num-input,
+  .dark .param-select,
+  .dark .param-text-input {
+    background: var(--secondary);
+    box-shadow: var(--shadow-neu-inset);
+  }
+  .dark .label-inset-active {
+    background: color-mix(in srgb, var(--primary) 12%, var(--background));
+  }
+  .dark .num-input:hover {
+    background: var(--muted);
+  }
+  .dark .num-input:focus,
+  .dark .param-select:focus,
+  .dark .param-text-input:focus {
+    background: var(--popover);
+  }
+  .dark .range-neu::-webkit-slider-runnable-track {
+    background: linear-gradient(90deg, var(--primary) var(--range-fill, 0%), var(--border) var(--range-fill, 0%));
+    box-shadow: var(--shadow-neu-inset);
+  }
+  .dark .range-neu::-moz-range-track {
+    background: var(--border);
+    box-shadow: var(--shadow-neu-inset);
+  }
+  .dark .tile-active {
+    background: color-mix(in srgb, var(--primary) 12%, var(--card));
   }
 }

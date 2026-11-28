@@ -39,19 +39,19 @@ export const usePhotoStore = create<PhotoState>()(
       autoPreviewEnabled: false,
       parseQueue: [],
       addPhotos: (next) =>
-        set((s) => ({
-          photos: [
-            ...s.photos,
-            ...next
-              .filter((p) => !s.photos.some((x) => x.path === p.path))
-              .map((p) => ({
-                ...p,
-                previewStatus: "idle" as const,
-                exifStatus: "idle" as const,
-              })),
-          ],
-          selectedId: s.selectedId,
-        })),
+        set((s) => {
+          const paths = new Set(s.photos.map((photo) => photo.path));
+          const additions = next.filter((photo) => {
+            if (paths.has(photo.path)) return false;
+            paths.add(photo.path);
+            return true;
+          }).map((photo) => ({
+            ...photo,
+            previewStatus: "idle" as const,
+            exifStatus: "idle" as const,
+          }));
+          return additions.length > 0 ? { photos: [...s.photos, ...additions] } : s;
+        }),
       setPreviewLoading: (id) =>
         set((s) => ({
           photos: s.photos.map((p) =>
@@ -100,13 +100,12 @@ export const usePhotoStore = create<PhotoState>()(
       setAutoPreviewEnabled: (enabled) => set({ autoPreviewEnabled: enabled }),
       enqueueParse: (ids, front = false) =>
         set((s) => {
-          const deduped = ids.filter((id, index) => ids.indexOf(id) === index);
-          const additions = deduped.filter((id) => !s.parseQueue.includes(id));
-          return {
-            parseQueue: front
-              ? [...additions, ...s.parseQueue]
-              : [...s.parseQueue, ...additions],
-          };
+          const photoIds = new Set(s.photos.map((photo) => photo.id));
+          const ordered = front ? [...ids, ...s.parseQueue] : [...s.parseQueue, ...ids];
+          const parseQueue = [...new Set(ordered)].filter((id) => photoIds.has(id));
+          return parseQueue.length === s.parseQueue.length && parseQueue.every((id, index) => id === s.parseQueue[index])
+            ? s
+            : { parseQueue };
         }),
       dequeueParse: (id) =>
         set((s) => ({

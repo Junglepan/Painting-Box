@@ -15,9 +15,11 @@ function ExportBadge() {
   const [justDone, setJustDone] = useState(false);
 
   const total = jobs.length;
-  const done = jobs.filter((j) => j.status === "done" || j.status === "error").length;
+  const succeeded = jobs.filter((j) => j.status === "done").length;
+  const skipped = jobs.filter((j) => j.status === "skipped").length;
   const errors = jobs.filter((j) => j.status === "error").length;
-  const allSettled = total > 0 && done === total;
+  const completed = succeeded + skipped + errors;
+  const allSettled = total > 0 && completed === total;
 
   useEffect(() => {
     if (allSettled && !isRunning) {
@@ -36,19 +38,25 @@ function ExportBadge() {
         justDone && !isRunning
           ? errors > 0
             ? "bg-destructive/10 text-destructive"
-            : "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400"
+            : succeeded === 0
+              ? "bg-muted text-muted-foreground"
+              : "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400"
           : "bg-primary/8 text-primary",
       )}
     >
       {justDone && !isRunning ? (
         <>
           <CheckCheck className="h-3 w-3" />
-          <span>{errors > 0 ? `${errors} 张失败` : "导出完成"}</span>
+          <span>{[
+            `已导出 ${succeeded}`,
+            skipped > 0 ? `已跳过 ${skipped}` : "",
+            errors > 0 ? `${errors} 张失败` : "",
+          ].filter(Boolean).join(" · ")}</span>
         </>
       ) : (
         <>
           <Loader2 className="h-3 w-3 animate-spin" />
-          <span>导出中 {done}/{total}</span>
+          <span>导出中 {completed}/{total}</span>
         </>
       )}
     </div>

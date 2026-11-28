@@ -1,11 +1,12 @@
 use std::{
     env,
     fs,
+    io::BufReader,
     path::{Path, PathBuf},
     process::Command,
 };
 
-use image::{DynamicImage, ImageReader};
+use image::{metadata::Orientation, DynamicImage, ImageReader};
 use uuid::Uuid;
 
 pub fn decode_image(path: &Path) -> Result<DynamicImage, String> {
@@ -13,15 +14,32 @@ pub fn decode_image(path: &Path) -> Result<DynamicImage, String> {
         return decode_heic(path);
     }
     // Use libjpeg-turbo for JPEG — 4-6x faster than the pure-Rust decoder.
-    if is_jpeg(path) {
-        return decode_jpeg_turbo(path);
+    let mut image = if is_jpeg(path) {
+        decode_jpeg_turbo(path)?
+    } else {
+        ImageReader::open(path)
+            .map_err(|err| format!("无法打开图片：{err}"))?
+            .with_guessed_format()
+            .map_err(|err| format!("无法识别图片格式：{err}"))?
+            .decode()
+            .map_err(|err| format!("暂不支持该图片编码：{err}"))?
+    };
+    if let Some(orientation) = read_orientation(path) {
+        image.apply_orientation(orientation);
     }
-    ImageReader::open(path)
-        .map_err(|err| format!("无法打开图片：{err}"))?
-        .with_guessed_format()
-        .map_err(|err| format!("无法识别图片格式：{err}"))?
-        .decode()
-        .map_err(|err| format!("暂不支持该图片编码：{err}"))
+    Ok(image)
+}
+
+pub(crate) fn read_orientation(path: &Path) -> Option<Orientation> {
+    let file = fs::File::open(path).ok()?;
+    let exif = exif::Reader::new()
+        .read_from_container(&mut BufReader::new(file))
+        .ok()?;
+    let value = exif
+        .get_field(exif::Tag::Orientation, exif::In::PRIMARY)?
+        .value
+        .get_uint(0)?;
+    Orientation::from_exif(u8::try_from(value).ok()?)
 }
 
 fn decode_jpeg_turbo(path: &Path) -> Result<DynamicImage, String> {
@@ -77,11 +95,8 @@ fn decode_heic(path: &Path) -> Result<DynamicImage, String> {
             return Err("当前系统无法解码该 HEIC 文件".to_string());
         }
 
-        let result = ImageReader::open(&temp_path)
-            .map_err(|err| format!("无法读取转换后的 HEIC 图片：{err}"))?
-            .with_guessed_format()
-            .map_err(|err| format!("无法识别转换后的 HEIC 图片格式：{err}"))?
-            .decode()
+        // Only apply the converted PNG's metadata; sips may consume HEIC container transforms.
+        let result = decode_image(&temp_path)
             .map_err(|err| format!("转换后的 HEIC 图片解码失败：{err}"));
 
         let _ = fs::remove_file(&temp_path);

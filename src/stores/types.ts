@@ -1,3 +1,5 @@
+import type { ExportConflictStrategy } from "@/lib/export/paths";
+
 export type ExifData = {
   camera: { make: string; model: string };
   lens: string;
@@ -218,7 +220,7 @@ export const PRESET_NAME_MAX = 12;
 export type ExportJob = {
   id: string;
   photoId: string;
-  status: "queued" | "running" | "done" | "error";
+  status: "queued" | "running" | "done" | "skipped" | "error";
   progress: number;
   outputPath?: string;
   error?: string;
@@ -227,6 +229,8 @@ export type ExportJob = {
 export type ExportSinglePhotoRequest = {
   photoPath: string;
   outputPath: string;
+  protectedSourcePaths?: string[];
+  conflictStrategy?: ExportConflictStrategy;
   templateKind: TemplateKind;
   frameParams: FrameParams;
   exif?: ExifData;
@@ -237,5 +241,6 @@ export type ExportSinglePhotoRequest = {
 };
 
 export type ExportSinglePhotoResult = {
-  outputPath: string;
+  outputPath?: string;
+  skipped?: boolean;
 };

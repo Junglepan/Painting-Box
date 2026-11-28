@@ -186,6 +186,9 @@ Apple 质感的关键是**多层叠加**，而不是单一模糊阴影：
 - Hover：抬升 `translateY(-1px)` + 阴影从 `raised` → `raised-hover`。
 - Active：`translateY(0) scale(0.98)` + 阴影切到 `pressed`，`transition-duration: 80ms`。
 - Focus-visible：`ring-2 ring-ring/50`（单层）。
+- 模态弹窗打开时聚焦内部控件，Tab / Shift+Tab 限定在弹窗内；关闭后恢复原焦点。保留可见滚动区的键盘入口。
+- 滑条与数字框关联同一个可见中文标签，开关提供名称与 checked 状态；折叠分组提供 expanded 状态。
+- 暗色控件底色与阴影使用主题 token，不沿用固定浅灰；分组标签、数字框、下拉与下凹内容区都需检查文字对比。
 - 禁用：`opacity-55`，切 `shadow-neu-inset`，禁止 transform。
 - 入场：`animate-in fade-in duration-500`；大跨度位移再叠 `slide-in-from-bottom-2`。
 

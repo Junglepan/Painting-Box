@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { usePhotoStore } from "@/stores/photo-store";
-import { exportBatchPhotos, exportSinglePhoto, onExportProgress } from "@/lib/tauri/photos";
+import { exportBatchPhotos, onExportProgress } from "@/lib/tauri/photos";
 import { revealExportDirectory } from "@/lib/tauri/open";
 import {
+  availableExportPath,
   buildBatchExportPlan,
   buildBatchExportPath,
   defaultSingleExportPath,
   type ExportConflictStrategy,
   type ExportFormat,
 } from "@/lib/export/paths";
+import { preparePhotoForExport } from "@/lib/export/prepare";
+import { exportErrorMessage, runExportBatch } from "@/lib/export/runner";
 import { IMPORT_EXTENSIONS } from "@/lib/import/accept";
 import { createImportedPhotos } from "@/lib/import/records";
 import { useExportStore } from "@/stores/export-store";
@@ -56,6 +59,7 @@ export function PhotoList() {
   const currentKind = useTemplateStore((s) => s.currentKind);
 
   const [exportOpen, setExportOpen] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [format, setFormat] = useState<ExportFormat>("jpg");
   const [conflictStrategy, setConflictStrategy] =
     useState<ExportConflictStrategy>("skip");
@@ -68,12 +72,13 @@ export function PhotoList() {
     jobId: string;
     photo: Photo;
     outputPath: string;
+    protectedSourcePaths: string[];
     // Config snapshot taken at click time, not at flush time.
     snapshotConfig: TemplateConfig;
     snapshotFrameParams: FrameParams;
     snapshotKind: TemplateKind;
     snapshotQuality: number;
-    svgTemplate?: string;
+    snapshotConflictStrategy: ExportConflictStrategy;
   };
 
   async function loadSvgLogoAsset(
@@ -100,6 +105,8 @@ export function PhotoList() {
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flushRef = useRef<(() => Promise<void>) | undefined>(undefined);
   const runningCountRef = useRef(0);
+  const choosingPathRef = useRef(new Set<string>());
+  const startingBatchRef = useRef(false);
 
   useEffect(() => {
     if (!exportOpen) return;
@@ -114,15 +121,11 @@ export function PhotoList() {
 
   useEffect(() => {
     return () => {
-      if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
+      if (pendingRef.current.size > 0) void flushRef.current?.();
     };
   }, []);
 
   const canExport = photos.length > 0;
-  const exportedRecords = jobs
-    .filter((job) => job.status === "done")
-    .map((job) => ({ photoId: job.photoId, outputPath: job.outputPath }));
-  const exportedPhotoIds = new Set(exportedRecords.map((record) => record.photoId));
   const anyJobActive = jobs.some((j) => j.status === "queued" || j.status === "running");
   const queuedIds = usePhotoStore((s) => s.parseQueue);
   const parseableIds = photos
@@ -172,30 +175,56 @@ export function PhotoList() {
     }
   };
 
-  const runSingleExport = async (photo: Photo, outputPath: string) => {
-    const jobId = crypto.randomUUID();
+  const createPendingItem = (photo: Photo, outputPath: string, strategy: ExportConflictStrategy): PendingItem => ({
+    jobId: crypto.randomUUID(),
+    photo,
+    outputPath,
+    protectedSourcePaths: usePhotoStore.getState().photos.map((p) => p.path),
+    snapshotConfig: { ...globalConfig },
+    snapshotFrameParams: { ...globalFrameParams },
+    snapshotKind: currentKind,
+    snapshotQuality: quality,
+    snapshotConflictStrategy: strategy,
+  });
+
+  const enqueueItems = (items: PendingItem[]) => enqueue(items.map((item) => ({
+    id: item.jobId,
+    photoId: item.photo.id,
+    status: "queued" as const,
+    progress: 0,
+    outputPath: item.outputPath,
+  })));
+
+  const runQueuedExports = async (items: PendingItem[]) => {
+    if (items.length === 0) return;
+    startRunning();
     try {
-      startRunning();
-      enqueue([{ id: jobId, photoId: photo.id, status: "running", progress: 0, outputPath }]);
-      const effectiveConfig = { ...globalConfig, showWatermark: effectiveShowWatermark(photo, globalConfig.showWatermark) };
-      const svgTemplate = await buildSvgTemplate(photo, currentKind, globalFrameParams, effectiveConfig);
-      await exportSinglePhoto({
-        photoPath: photo.path,
-        outputPath,
-        templateKind: currentKind,
-        frameParams: globalFrameParams,
-        exif: photo.exif,
-        config: effectiveConfig,
-        exportQuality: quality,
-        svgTemplate,
-      });
-      updateJob(jobId, { status: "done", progress: 100, outputPath });
-      return true;
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : String(error || "导出失败");
-      updateJob(jobId, { status: "error", error: message });
-      return false;
+      await runExportBatch(items.map((item) => ({
+        jobId: item.jobId,
+        prepare: async () => {
+          const currentPhoto = usePhotoStore.getState().photos.find((p) => p.id === item.photo.id);
+          const photo = await preparePhotoForExport(currentPhoto ?? item.photo);
+          const config = {
+            ...item.snapshotConfig,
+            showWatermark: effectiveShowWatermark(photo, item.snapshotConfig.showWatermark),
+          };
+          return {
+            photoPath: photo.path,
+            outputPath: item.outputPath,
+            conflictStrategy: item.snapshotConflictStrategy,
+            protectedSourcePaths: [...new Set([
+              ...item.protectedSourcePaths,
+              ...usePhotoStore.getState().photos.map((p) => p.path),
+            ])],
+            templateKind: item.snapshotKind,
+            frameParams: item.snapshotFrameParams,
+            exif: photo.exif,
+            config,
+            exportQuality: item.snapshotQuality,
+            svgTemplate: await buildSvgTemplate(photo, item.snapshotKind, item.snapshotFrameParams, config),
+          };
+        },
+      })), { listen: onExportProgress, exportBatch: exportBatchPhotos, updateJob });
     } finally {
       stopRunning();
     }
@@ -208,164 +237,85 @@ export function PhotoList() {
     }
     const items = [...pendingRef.current.values()];
     pendingRef.current.clear();
-    if (items.length === 0) return;
-
-    startRunning();
-    const unlisten = await onExportProgress((event) => {
-      updateJob(event.jobId, {
-        status: event.error ? "error" : "done",
-        progress: event.error ? 0 : 100,
-        outputPath: event.outputPath ?? undefined,
-        error: event.error ?? undefined,
-      });
-    });
-
-    exportBatchPhotos(
-      items.map((item) => ({
-        jobId: item.jobId,
-        request: {
-          photoPath: item.photo.path,
-          outputPath: item.outputPath,
-          templateKind: item.snapshotKind,
-          frameParams: item.snapshotFrameParams,
-          exif: item.photo.exif,
-          config: item.snapshotConfig,
-          exportQuality: item.snapshotQuality,
-          svgTemplate: item.svgTemplate,
-        },
-      })),
-    )
-      .catch(() => {})
-      .finally(() => {
-        unlisten();
-        stopRunning();
-      });
+    await runQueuedExports(items);
   };
 
   flushRef.current = flushPendingExports;
 
   const onExportPhoto = async (photo: Photo) => {
-    if (defaultOutputDir) {
-      if (pendingRef.current.has(photo.id)) return;
-      const outputPath = buildBatchExportPath(defaultOutputDir, photo.path, format);
-      const jobId = crypto.randomUUID();
-      const snapshotConfig = {
-        ...globalConfig,
-        showWatermark: effectiveShowWatermark(photo, globalConfig.showWatermark),
-      };
-      const snapshotFrameParams = { ...globalFrameParams };
-      const svgTemplate = await buildSvgTemplate(photo, currentKind, snapshotFrameParams, snapshotConfig);
-      // Snapshot config at click time so mid-export param changes don't affect this job.
-      pendingRef.current.set(photo.id, {
-        jobId,
-        photo,
-        outputPath,
-        snapshotConfig,
-        snapshotFrameParams,
-        snapshotKind: currentKind,
-        snapshotQuality: quality,
-        svgTemplate,
+    if (startingBatchRef.current || choosingPathRef.current.has(photo.id) || useExportStore.getState().jobs.some(
+      (job) => job.photoId === photo.id && (job.status === "queued" || job.status === "running"),
+    )) return;
+    choosingPathRef.current.add(photo.id);
+    setExportError(null);
+    try {
+      const item = createPendingItem(photo, "", defaultOutputDir ? "rename" : "overwrite");
+      if (defaultOutputDir) {
+        const occupied = [
+          ...useExportStore.getState().jobs.flatMap((job) => job.outputPath ? [job.outputPath] : []),
+          ...usePhotoStore.getState().photos.map((p) => p.path),
+        ];
+        item.outputPath = availableExportPath(buildBatchExportPath(defaultOutputDir, photo.path, format), occupied);
+        pendingRef.current.set(photo.id, item);
+        enqueueItems([item]);
+        if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = setTimeout(() => void flushRef.current?.(), 500);
+        return;
+      }
+      const outputPath = await save({
+        title: "导出照片",
+        defaultPath: defaultSingleExportPath(photo.path, format),
+        filters: [{ name: format.toUpperCase(), extensions: [format] }],
       });
-      enqueue([{ id: jobId, photoId: photo.id, status: "queued", progress: 0, outputPath }]);
-      if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
-      flushTimerRef.current = setTimeout(() => void flushRef.current?.(), 500);
-      return;
+      if (!outputPath) return;
+      const activePaths = useExportStore.getState().jobs.flatMap((job) =>
+        (job.status === "queued" || job.status === "running") && job.outputPath ? [job.outputPath] : [],
+      );
+      if (availableExportPath(outputPath, activePaths) !== outputPath) {
+        throw new Error("该文件正在导出中，请选择其他文件名或等待当前导出完成");
+      }
+      item.outputPath = outputPath;
+      enqueueItems([item]);
+      await runQueuedExports([item]);
+    } catch (error) {
+      setExportError(exportErrorMessage(error));
+    } finally {
+      choosingPathRef.current.delete(photo.id);
     }
-    const ext = format === "jpg" ? "jpg" : format;
-    const outputPath = await save({
-      title: "导出照片",
-      defaultPath: defaultSingleExportPath(photo.path, format),
-      filters: [{ name: format.toUpperCase(), extensions: [ext] }],
-    });
-    if (!outputPath) return;
-    await runSingleExport(photo, outputPath);
   };
 
   const onExportAll = async () => {
-    if (photos.length === 0) return;
-
-    let outputDir = defaultOutputDir;
-    if (!outputDir) {
-      const picked = await open({
-        title: "选择导出目录",
-        directory: true,
-        multiple: false,
+    if (photos.length === 0 || startingBatchRef.current || choosingPathRef.current.size > 0 ||
+      useExportStore.getState().jobs.some((job) => job.status === "queued" || job.status === "running")) return;
+    startingBatchRef.current = true;
+    setExportError(null);
+    try {
+      let outputDir = defaultOutputDir;
+      if (!outputDir) {
+        const picked = await open({ title: "选择导出目录", directory: true, multiple: false });
+        if (!picked || Array.isArray(picked)) return;
+        outputDir = picked;
+        setDefaultOutputDir(outputDir);
+      }
+      const plan = buildBatchExportPlan({
+        photos,
+        exported: useExportStore.getState().jobs
+          .filter((job) => job.status === "done")
+          .map((job) => ({ photoId: job.photoId, outputPath: job.outputPath })),
+        outputDir,
+        format,
+        conflictStrategy,
       });
-      if (!picked || Array.isArray(picked)) return;
-      outputDir = picked;
-      // Save as default for future use.
-      setDefaultOutputDir(outputDir);
-    }
-
-    const plan = buildBatchExportPlan({
-      photos,
-      exported: exportedRecords,
-      outputDir,
-      format,
-      conflictStrategy,
-    });
-
-    if (plan.length === 0) {
+      const items = plan.map(({ photo, outputPath }) => createPendingItem(photo, outputPath, conflictStrategy));
+      enqueueItems(items);
+      startingBatchRef.current = false;
       setExportOpen(false);
-      return;
+      await runQueuedExports(items);
+    } catch (error) {
+      setExportError(exportErrorMessage(error));
+    } finally {
+      startingBatchRef.current = false;
     }
-
-    const batchItems = plan.map((item) => ({
-      jobId: crypto.randomUUID(),
-      photo: item.photo,
-      outputPath: item.outputPath,
-    }));
-
-    enqueue(
-      batchItems.map((item) => ({
-        id: item.jobId,
-        photoId: item.photo.id,
-        status: "queued" as const,
-        progress: 0,
-        outputPath: item.outputPath,
-      })),
-    );
-
-    setExportOpen(false);
-    startRunning();
-
-    const unlisten = await onExportProgress((event) => {
-      updateJob(event.jobId, {
-        status: event.error ? "error" : "done",
-        progress: event.error ? 0 : 100,
-        outputPath: event.outputPath ?? undefined,
-        error: event.error ?? undefined,
-      });
-    });
-
-    const batchRequests = await Promise.all(
-      batchItems.map(async (item) => {
-        const effectiveConfig = {
-          ...globalConfig,
-          showWatermark: effectiveShowWatermark(item.photo, globalConfig.showWatermark),
-        };
-        return {
-        jobId: item.jobId,
-        request: {
-          photoPath: item.photo.path,
-          outputPath: item.outputPath,
-          templateKind: currentKind,
-          frameParams: globalFrameParams,
-          exif: item.photo.exif,
-          config: effectiveConfig,
-          exportQuality: quality,
-          svgTemplate: await buildSvgTemplate(item.photo, currentKind, globalFrameParams, effectiveConfig),
-        },
-      };
-      }),
-    );
-
-    exportBatchPhotos(batchRequests)
-      .catch(() => {})
-      .finally(() => {
-        unlisten();
-        stopRunning();
-      });
   };
 
   const onBrowseDefaultDir = async () => {
@@ -474,7 +424,6 @@ export function PhotoList() {
               conflictStrategy={conflictStrategy}
               onConflictStrategy={setConflictStrategy}
               count={photos.length}
-              exportedCount={exportedPhotoIds.size}
               anyJobActive={anyJobActive}
               canExport={photos.length > 0}
               onExport={onExportAll}
@@ -495,6 +444,11 @@ export function PhotoList() {
           {importErrors.length > 0 ? (
             <div className="mb-2 rounded-md border border-destructive/20 bg-destructive/5 px-2 py-1.5 text-[10px] text-destructive">
               {importErrors[0].message}
+            </div>
+          ) : null}
+          {exportError ? (
+            <div role="alert" className="mb-2 rounded-md border border-destructive/20 bg-destructive/5 px-2 py-1.5 text-[10px] text-destructive">
+              导出失败：{exportError}
             </div>
           ) : null}
           {photos.length === 0 ? (
@@ -563,7 +517,7 @@ export function PhotoList() {
                         className="btn-neu h-6 w-6 shrink-0 px-0"
                         disabled={photoActive}
                       >
-                        <Download className="h-3 w-3 text-muted-foreground" />
+                        {photoActive ? <LoaderCircle className="h-3 w-3 animate-spin text-primary" /> : <Download className="h-3 w-3 text-muted-foreground" />}
                       </button>
                       <button
                         type="button"
@@ -726,8 +680,11 @@ function getExportState(jobs: ExportJob[]) {
   if (latest.status === "done") {
     return { label: "已导出", tone: "success" as const };
   }
+  if (latest.status === "skipped") {
+    return { label: "已跳过（同名文件已存在）", tone: "neutral" as const };
+  }
   if (latest.status === "error") {
-    return { label: "失败", tone: "error" as const };
+    return { label: latest.error ? `失败：${latest.error}` : "失败", tone: "error" as const };
   }
   if (latest.status === "running") {
     return { label: "导出中", tone: "info" as const };
@@ -756,7 +713,6 @@ function ExportPopover({
   conflictStrategy,
   onConflictStrategy,
   count,
-  exportedCount,
   anyJobActive,
   canExport,
   onExport,
@@ -768,7 +724,6 @@ function ExportPopover({
   conflictStrategy: ExportConflictStrategy;
   onConflictStrategy: (strategy: ExportConflictStrategy) => void;
   count: number;
-  exportedCount: number;
   anyJobActive: boolean;
   canExport: boolean;
   onExport: () => void;
@@ -825,30 +780,28 @@ function ExportPopover({
         </div>
       ) : null}
 
-      {exportedCount > 0 ? (
-        <div className="mb-2.5">
-          <span className="label-plain mb-1.5 block">已导出处理</span>
-          <div className="grid grid-cols-3 gap-1">
-            {[
-              { value: "skip", label: "跳过" },
-              { value: "overwrite", label: "覆盖" },
-              { value: "rename", label: "重命名" },
-            ].map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                onClick={() => onConflictStrategy(option.value as ExportConflictStrategy)}
-                className={cn(
-                  "chip text-[10px]",
-                  conflictStrategy === option.value && "chip-active",
-                )}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
+      <div className="mb-2.5">
+        <span className="label-plain mb-1.5 block">同名文件处理</span>
+        <div className="grid grid-cols-3 gap-1">
+          {[
+            { value: "skip", label: "跳过" },
+            { value: "overwrite", label: "覆盖" },
+            { value: "rename", label: "重命名" },
+          ].map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              onClick={() => onConflictStrategy(option.value as ExportConflictStrategy)}
+              className={cn(
+                "chip text-[10px]",
+                conflictStrategy === option.value && "chip-active",
+              )}
+            >
+              {option.label}
+            </button>
+          ))}
         </div>
-      ) : null}
+      </div>
 
       <button
         type="button"

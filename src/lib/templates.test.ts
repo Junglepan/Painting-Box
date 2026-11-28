@@ -9,6 +9,7 @@ describe("template library", () => {
       "magazine",
       "minimal-corner",
       "cinematic",
+      "cinema-scope",
       "film-strip",
       "xiaomi-leica",
       "photo-album",

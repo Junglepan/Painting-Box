@@ -14,6 +14,7 @@ export type ExportProgressEvent = {
   total: number;
   outputPath?: string;
   error?: string;
+  skipped?: boolean;
 };
 
 export type ExportBatchRequest = {
@@ -25,6 +26,7 @@ export type ExportBatchResult = {
   jobId: string;
   outputPath?: string;
   error?: string;
+  skipped?: boolean;
 };
 
 export function loadPhotos(paths: string[]) {

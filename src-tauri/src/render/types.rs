@@ -7,6 +7,15 @@ use serde::Deserialize;
 
 use crate::exif::{CameraInfo, ExifData, GpsInfo};
 
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ExportConflictStrategy {
+    Skip,
+    #[default]
+    Overwrite,
+    Rename,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportExif {

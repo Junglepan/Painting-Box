@@ -105,6 +105,8 @@ fn jpg_import_and_export_pipeline_works() {
         let request = ExportSinglePhotoRequest {
             photo_path: photo.path.clone(),
             output_path: output.display().to_string(),
+            protected_source_paths: Vec::new(),
+            conflict_strategy: Default::default(),
             template_kind: "classic-bottom".to_string(),
             frame_params: default_frame_params(),
             exif: Some(ExportExif {
@@ -125,7 +127,7 @@ fn jpg_import_and_export_pipeline_works() {
         };
 
         let result = export_single_photo(request).await.expect("export should succeed");
-        let output_path = PathBuf::from(result.output_path);
+        let output_path = PathBuf::from(result.output_path.expect("written output path"));
         assert!(output_path.exists());
         let metadata = std::fs::metadata(&output_path).expect("exported file metadata");
         assert!(metadata.len() > 0);
@@ -144,6 +146,8 @@ fn export_without_svg_template_returns_error() {
         let request = ExportSinglePhotoRequest {
             photo_path: photo.path.clone(),
             output_path: output.display().to_string(),
+            protected_source_paths: Vec::new(),
+            conflict_strategy: Default::default(),
             template_kind: "classic-bottom".to_string(),
             frame_params: default_frame_params(),
             exif: None,

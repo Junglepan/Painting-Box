@@ -150,17 +150,21 @@ export function buildCinematicSvg(args: SvgArgs) {
 
 export function buildCinemaScopeSvg(args: SvgArgs) {
   const g = base(args, "#000000");
-  const placed = fitPhoto(tunablePhotoArea(args, { x: 0, y: 0, w: g.canvasW, h: g.canvasH }), g.effectiveW, g.effectiveH);
-  const bottomBarH = g.watermarkActive ? Math.max(scaledBarH(args, g, g.canvasH * 0.10), (g.canvasH - placed.y - placed.h)) : 0;
+  const size = Math.max(11 * g.scale, args.frameParams.fontSize * g.scale);
+  const logoH = args.logo && args.config.showLogo ? logoHeight(args, g.scale, size) : 0;
+  const contentH = Math.max(size, logoH);
+  const minimumBarH = Math.max(scaledBarH(args, g, g.canvasH * 0.10), contentH + 16 * g.scale);
+  // Keep the existing watermark center while reserving room for its top edge.
+  const reservedBarH = g.watermarkActive ? (minimumBarH + contentH) / 2 + 8 * g.scale : 0;
+  const placed = fitPhoto(tunablePhotoArea(args, { x: 0, y: reservedBarH, w: g.canvasW, h: Math.max(1, g.canvasH - reservedBarH * 2) }), g.effectiveW, g.effectiveH);
+  const bottomBarH = g.watermarkActive ? Math.max(minimumBarH, g.canvasH - placed.y - placed.h) : 0;
   const lines = root(g);
   lines.push(`<rect width="${g.canvasW}" height="${g.canvasH}" fill="#000000"/>`, photoElement(args, g, placed.x, placed.y, placed.w, placed.h));
   if (g.watermarkActive && bottomBarH > 0) {
-    const size = Math.max(11 * g.scale, args.frameParams.fontSize * g.scale);
     const y = g.canvasH - bottomBarH / 2;
     const left = brandLine(args.exif, args.config);
     const right = args.config.showParams ? paramsLine(args.exif, "  ·  ") : "";
     if (args.logo && args.config.showLogo) {
-      const logoH = logoHeight(args, g.scale, size);
       lines.push(svgContainedImage(args.logo.href, 32 * g.scale, y - logoH / 2, logoH * args.logo.aspectRatio, logoH));
       if (left) lines.push(text(32 * g.scale + logoH * args.logo.aspectRatio + args.frameParams.logoGap * g.scale, y, left, size, "600", args.frameParams.textColor || "#f5f5f5", "start", "middle"));
     } else if (left) lines.push(text(32 * g.scale, y, left, size, "600", args.frameParams.textColor || "#f5f5f5", "start", "middle"));
@@ -333,8 +337,11 @@ function backgroundElements(args: SvgArgs, g: ReturnType<typeof base>): string {
     return `<rect width="${g.canvasW}" height="${g.canvasH}" fill="${backgroundFill(args.frameParams)}"/>`;
   }
   const blur = Math.max(1, Math.round(args.frameParams.blurRadius * g.scale * 0.45));
+  // Four sigma covers resvg's five-pass blur without allocating a 2×2 canvas.
+  const padX = Math.min(g.canvasW / 2, blur * 4);
+  const padY = Math.min(g.canvasH / 2, blur * 4);
   return [
-    `<defs><filter id="pb-bg-blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="${blur}"/></filter></defs>`,
+    `<defs><filter id="pb-bg-blur" filterUnits="userSpaceOnUse" x="${-padX}" y="${-padY}" width="${g.canvasW + padX * 2}" height="${g.canvasH + padY * 2}"><feGaussianBlur stdDeviation="${blur}"/></filter></defs>`,
     `<image x="0" y="0" width="${g.canvasW}" height="${g.canvasH}" href="${xmlEscape(g.photoHref)}" xlink:href="${xmlEscape(g.photoHref)}" preserveAspectRatio="xMidYMid slice" filter="url(#pb-bg-blur)"/>`,
     `<rect width="${g.canvasW}" height="${g.canvasH}" fill="rgba(0,0,0,0.22)"/>`,
   ].join("\n");

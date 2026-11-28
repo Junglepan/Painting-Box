@@ -10,6 +10,7 @@ import { makeSvgResponsive, svgAspectRatio, svgDataUrl, type SvgLogoAsset } from
 import { buildWatermarkSvgTemplate, SVG_TEMPLATE_KINDS } from "@/lib/watermark/svg/templates";
 import { resolvePreviewLogoSelection } from "@/lib/watermark/classic-bottom";
 import { getLogoSvg } from "@/lib/tauri/logo";
+import { loadSampleImage } from "@/lib/assets";
 
 // Branding data used when no photo is selected.
 const MOCK_EXIF: ExifData = {
@@ -24,7 +25,6 @@ const MOCK_EXIF: ExifData = {
 
 const MOCK_W = 1536;
 const MOCK_H = 1024;
-const MOCK_IMAGE_SRC = "/images/preview-default.jpg";
 export function PreviewPane() {
   const selected = usePhotoStore((s) =>
     s.photos.find((p) => p.id === s.selectedId),
@@ -74,7 +74,7 @@ export function PreviewPane() {
   useEffect(() => {
     if (selected || !SVG_TEMPLATE_KINDS.has(currentKind)) return;
     let cancelled = false;
-    void imageHrefToDataUrl(MOCK_IMAGE_SRC).then((href) => {
+    void loadSampleImage().then((href) => {
       if (!cancelled) setMockImageHref(href);
     });
     return () => {
@@ -158,6 +158,17 @@ export function PreviewPane() {
     };
   }, []);
 
+  // Error state
+  if (selected?.previewStatus === "error") {
+    return (
+      <div className="surface-inset flex h-full w-full items-center justify-center">
+        <p role="alert" className="text-[11px] text-destructive/80">
+          {selected.previewError ?? "预览生成失败"}
+        </p>
+      </div>
+    );
+  }
+
   // Loading skeleton
   if (selected && !svgPreviewReady) {
     return (
@@ -166,20 +177,9 @@ export function PreviewPane() {
           <div className="absolute inset-0 animate-pulse bg-[radial-gradient(circle_at_50%_38%,rgba(255,255,255,0.92),rgba(255,255,255,0.18)_28%,rgba(148,163,184,0.12)_56%,rgba(100,116,139,0.16)_100%)]" />
           <div className="relative flex flex-col items-center gap-2">
             <div className="h-2.5 w-20 rounded-full bg-foreground/8" />
-            <p className="text-[11px] text-muted-foreground/70">soon...</p>
+            <p role="status" className="text-[11px] text-muted-foreground/70">正在生成预览…</p>
           </div>
         </div>
-      </div>
-    );
-  }
-
-  // Error state
-  if (selected?.previewStatus === "error") {
-    return (
-      <div className="surface-inset flex h-full w-full items-center justify-center">
-        <p className="text-[11px] text-destructive/80">
-          {selected.previewError ?? "预览生成失败"}
-        </p>
       </div>
     );
   }
@@ -238,20 +238,4 @@ export function PreviewPane() {
       </div>
     </div>
   );
-}
-
-async function imageHrefToDataUrl(href: string): Promise<string | null> {
-  try {
-    const response = await fetch(href);
-    if (!response.ok) return null;
-    const blob = await response.blob();
-    return await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(new Error("默认预览图加载失败"));
-      reader.readAsDataURL(blob);
-    });
-  } catch {
-    return null;
-  }
 }

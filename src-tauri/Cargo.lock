@@ -2935,6 +2935,7 @@ dependencies = [
  "kamadak-exif",
  "rayon",
  "resvg",
+ "same-file",
  "serde",
  "serde_json",
  "sha2",
@@ -2942,6 +2943,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
+ "tempfile",
  "turbojpeg",
  "uuid",
 ]

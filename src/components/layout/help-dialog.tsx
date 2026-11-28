@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -7,21 +7,21 @@ const HELP_SECTIONS: { title: string; items: { label: string; desc: string }[] }
     title: "顶部栏",
     items: [
       { label: "Painting Box · 版本徽章", desc: "点击跳转到 GitHub 最新发行页，可以下载最新安装包。" },
-      { label: "刷新图标（版本徽章右侧）", desc: "手动检查更新；在线检查时旋转动画，失败显示警告图标。无操作时也会在启动 6 小时后自动复检。" },
       { label: "GitHub 图标", desc: "打开仓库主页查看源码、提交 Issue 或星标项目。" },
       { label: "外观开关", desc: "切换亮色 / 暗色 / 跟随系统三种主题模式。" },
       { label: "帮助按钮", desc: "打开本说明窗口，查看每个按钮的用途。" },
-      { label: "导出徽章", desc: "导出过程中显示进度，导出完成后短暂显示成功状态。" },
+      { label: "导出徽章", desc: "导出过程中显示进度，结束后分别显示已导出、已跳过和失败数量。" },
     ],
   },
   {
-    title: "左侧 · 照片列表",
+    title: "右侧 · 照片列表",
     items: [
       { label: "导入照片", desc: "点击或拖拽照片到窗口任意位置即可导入。" },
       { label: "选中照片", desc: "点击列表中的照片切换预览，参数面板会同步显示当前模板的可调项。" },
       { label: "复制 EXIF", desc: "把这张照片的拍摄参数复制到剪贴板，方便贴到说明文字里。" },
       { label: "移除", desc: "从列表中移除照片（不会删除磁盘文件）。" },
       { label: "导出 / 批量导出", desc: "导出当前选中照片或全部照片，自动应用当前模板与参数。" },
+      { label: "同名文件处理", desc: "批量导出可选择跳过、覆盖或重命名。设置默认目录后的单张导出会自动重命名，避免覆盖已有文件；原照片始终受到保护。" },
     ],
   },
   {
@@ -32,7 +32,7 @@ const HELP_SECTIONS: { title: string; items: { label: string; desc: string }[] }
     ],
   },
   {
-    title: "右侧 · 参数面板",
+    title: "左侧 · 参数面板",
     items: [
       { label: "模板库", desc: "在底部横向滚动选择不同模板。鼠标滚轮也能滚动。" },
       { label: "布局", desc: "调整画布比例、画布方向（横/竖/自动）、主图占比、上下边距等。" },
@@ -55,19 +55,50 @@ const HELP_SECTIONS: { title: string; items: { label: string; desc: string }[] }
 ];
 
 export function HelpDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
-    if (!open) return;
+    const dialog = dialogRef.current;
+    if (!open || !dialog) return;
+    const previousFocus = document.activeElement;
+    closeRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onCloseRef.current();
+      }
+      if (e.key !== "Tab") return;
+      const controls = Array.from(dialog.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      )).filter((element) => element.getClientRects().length > 0);
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (!first || !last) return;
+      if (!dialog.contains(document.activeElement) || (e.shiftKey ? document.activeElement === first : document.activeElement === last)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    };
+    const onFocus = (e: FocusEvent) => {
+      if (e.target instanceof Node && !dialog.contains(e.target)) closeRef.current?.focus();
     };
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+    document.addEventListener("focusin", onFocus);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("focusin", onFocus);
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
+    };
+  }, [open]);
 
   if (!open) return null;
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-labelledby="help-dialog-title"
@@ -86,6 +117,7 @@ export function HelpDialog({ open, onClose }: { open: boolean; onClose: () => vo
             使用说明
           </h2>
           <button
+            ref={closeRef}
             type="button"
             onClick={onClose}
             aria-label="关闭"
@@ -94,7 +126,7 @@ export function HelpDialog({ open, onClose }: { open: boolean; onClose: () => vo
             <X className="h-4 w-4" />
           </button>
         </header>
-        <div className="flex-1 overflow-y-auto px-5 py-4">
+        <div role="region" aria-label="使用说明内容" tabIndex={0} className="flex-1 overflow-y-auto px-5 py-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50">
           {HELP_SECTIONS.map((section) => (
             <section key={section.title} className="mb-5 last:mb-0">
               <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">

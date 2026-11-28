@@ -29,6 +29,8 @@ kamadak-exif = "0.6"
 uuid = { version = "1", features = ["v4", "serde"] }
 resvg = "0.45"
 rayon = "1"
+same-file = "1"
+tempfile = "3"
 fast_image_resize = "4"
 turbojpeg = { version = "1", features = ["image"] }
 

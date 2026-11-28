@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { usePhotoStore } from "@/stores/photo-store";
 import { useTemplateStore } from "@/stores/template-store";
 import type {
@@ -416,6 +416,7 @@ export function FrameParamsPanel() {
               <div className="param-row mb-2">
                 <span className="label-plain">照片阴影</span>
                 <Toggle
+                  label="照片阴影"
                   active={frameParams.shadow}
                   onClick={() => set({ shadow: !frameParams.shadow })}
                 />
@@ -470,6 +471,7 @@ export function FrameParamsPanel() {
           <div className="param-row mb-2">
             <span className="label-plain">水印</span>
             <Toggle
+              label="水印"
               active={config.showWatermark}
               onClick={() => setConfig({ showWatermark: !config.showWatermark })}
             />
@@ -595,6 +597,7 @@ export function FrameParamsPanel() {
                 </button>
                 <input
                   type="color"
+                  aria-label="文字颜色"
                   value={frameParams.textColor}
                   onChange={(e) => set({ textColor: e.target.value, autoTextContrast: false })}
                   className={cn(
@@ -740,6 +743,7 @@ function CustomLinesEditor({
         <input
           key={index}
           type="text"
+          aria-label={`自定义文字第 ${index + 1} 行`}
           value={value}
           maxLength={CUSTOM_LINE_MAX_LENGTH}
           placeholder={index === 0 ? "例如：Shot on Leica" : "可选第二行"}
@@ -774,6 +778,8 @@ function Section({
       <button
         type="button"
         onClick={() => onToggle(id)}
+        aria-expanded={open}
+        aria-controls={`params-${id}`}
         className="group flex w-full items-center justify-between py-1.5 text-left"
       >
         <span
@@ -792,7 +798,7 @@ function Section({
           )}
         />
       </button>
-      {open ? <div className="mt-2.5 pb-1.5">{children}</div> : null}
+      {open ? <div id={`params-${id}`} className="mt-2.5 pb-1.5">{children}</div> : null}
     </div>
   );
 }
@@ -814,6 +820,7 @@ function SliderRow({
   unit?: string;
   onChange: (v: number) => void;
 }) {
+  const labelId = useId();
   const safeValue = Number.isFinite(value) ? value : min;
   const clamp = (v: number) => Math.min(max, Math.max(min, v));
   const isInt = Number.isInteger(step);
@@ -823,11 +830,13 @@ function SliderRow({
 
   return (
     <div className="flex items-center gap-2 py-1">
-      <span className="w-12 shrink-0 whitespace-nowrap text-center text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground/75">
+      <span id={labelId} className="w-12 shrink-0 whitespace-nowrap text-center text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground/75">
         {hint}
       </span>
       <input
         type="range"
+        aria-labelledby={labelId}
+        aria-valuetext={`${display}${unit ?? ""}`}
         min={min}
         max={max}
         step={step}
@@ -839,6 +848,7 @@ function SliderRow({
       <div className="flex shrink-0 items-center gap-1">
         <input
           type="number"
+          aria-labelledby={labelId}
           min={min}
           max={max}
           step={step}
@@ -928,7 +938,7 @@ function SelectRow({
   };
 
   return (
-    <div className="param-row">
+    <label className="param-row">
       <span className="label-plain">{label}</span>
       <select
         value={value}
@@ -938,14 +948,16 @@ function SelectRow({
       >
         {renderOptions()}
       </select>
-    </div>
+    </label>
   );
 }
 
 function Toggle({
+  label,
   active,
   onClick,
 }: {
+  label: string;
   active: boolean;
   onClick: () => void;
 }) {
@@ -954,6 +966,7 @@ function Toggle({
       type="button"
       onClick={onClick}
       role="switch"
+      aria-label={label}
       aria-checked={active}
       className={cn(
         "relative h-5 w-9 rounded-full transition-colors duration-200",

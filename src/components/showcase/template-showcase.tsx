@@ -5,8 +5,8 @@ import { getTemplateDefaults } from "@/stores/template-store";
 import { buildWatermarkSvgTemplate } from "@/lib/watermark/svg/templates";
 import { makeSvgResponsive } from "@/lib/watermark/svg/shared";
 import type { ExifData, TemplateKind } from "@/stores/types";
+import { loadSampleImage } from "@/lib/assets";
 
-const SAMPLE_IMAGE = "/images/preview-default.jpg";
 const SAMPLE_W = 1536;
 const SAMPLE_H = 1024;
 
@@ -94,7 +94,7 @@ function ShowcaseCard({
     let cancelled = false;
     let objectUrl: string | null = null;
 
-    void imageHrefToDataUrl(SAMPLE_IMAGE).then((href) => {
+    void loadSampleImage().then((href) => {
       if (cancelled || !href) return;
       const svg = buildWatermarkSvgTemplate(
         { width: SAMPLE_W, height: SAMPLE_H, exif: SAMPLE_EXIF },
@@ -140,20 +140,4 @@ function ShowcaseCard({
       </div>
     </article>
   );
-}
-
-async function imageHrefToDataUrl(href: string): Promise<string | null> {
-  try {
-    const response = await fetch(href);
-    if (!response.ok) return null;
-    const blob = await response.blob();
-    return await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(new Error("预览图加载失败"));
-      reader.readAsDataURL(blob);
-    });
-  } catch {
-    return null;
-  }
 }

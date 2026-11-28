@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import LOGO_CATALOG from "@/shared/logo-catalog.json";
 import { isTauri } from "@/lib/env";
+import { publicAssetUrl } from "@/lib/assets";
 
 type LogoCatalog = Record<string, Record<string, string>>;
 const catalog = LOGO_CATALOG as LogoCatalog;
@@ -13,7 +14,7 @@ export async function getLogoSvg(key: string, variant: string): Promise<string |
   const url = catalog[key]?.[variant];
   if (!url) return null;
   try {
-    const resp = await fetch(url);
+    const resp = await fetch(publicAssetUrl(url));
     if (!resp.ok) return null;
     return await resp.text();
   } catch {

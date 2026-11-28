@@ -25,7 +25,7 @@ export function buildBatchExportPath(
   format: ExportFormat,
   suffix = "_painting_box",
 ) {
-  const normalizedDir = outputDir.replace(/\/+$/, "");
+  const normalizedDir = outputDir.replace(/[\\/]+$/, "");
   const name = basename(stripExtension(photoPath));
   return `${normalizedDir}/${name}${suffix}.${exportExtension(format)}`;
 }
@@ -50,28 +50,37 @@ export function buildBatchExportPlan<TPhoto extends ExportPhotoRecord>({
   conflictStrategy: ExportConflictStrategy;
 }) {
   const exportedIds = new Set(exported.map((record) => record.photoId));
-  const renameCounters = new Map<string, number>();
+  const reservedPaths = photos.map((photo) => photo.path);
 
-  return photos.flatMap((photo) => {
+  return photos.map((photo) => {
     const alreadyExported = exportedIds.has(photo.id);
-    if (alreadyExported && conflictStrategy === "skip") {
-      return [];
-    }
-
     const baseOutputPath = buildBatchExportPath(outputDir, photo.path, format);
-    const outputPath =
-      alreadyExported && conflictStrategy === "rename"
-        ? renamedExportPath(baseOutputPath, nextRenameNumber(renameCounters, baseOutputPath))
-        : baseOutputPath;
+    const occupiedPaths = [
+      ...reservedPaths,
+      ...exported.flatMap((record) =>
+        record.outputPath && !(conflictStrategy !== "rename" && record.photoId === photo.id)
+          ? [record.outputPath]
+          : [],
+      ),
+    ];
+    if (alreadyExported && conflictStrategy === "rename") occupiedPaths.push(baseOutputPath);
+    const outputPath = availableExportPath(baseOutputPath, occupiedPaths);
+    reservedPaths.push(outputPath);
 
-    return [{ photo, outputPath }];
+    return { photo, outputPath };
   });
 }
 
-function nextRenameNumber(counters: Map<string, number>, outputPath: string) {
-  const next = (counters.get(outputPath) ?? 0) + 1;
-  counters.set(outputPath, next);
-  return next;
+export function availableExportPath(basePath: string, occupiedPaths: Iterable<string>): string {
+  // Reserve case-insensitively for the default macOS and Windows filesystems.
+  const pathKey = (path: string) => path.replace(/\\/g, "/").toLowerCase();
+  const occupied = new Set(Array.from(occupiedPaths, pathKey));
+  let candidate = basePath;
+  let suffix = 0;
+  while (occupied.has(pathKey(candidate))) {
+    candidate = renamedExportPath(basePath, ++suffix);
+  }
+  return candidate;
 }
 
 function stripExtension(path: string) {

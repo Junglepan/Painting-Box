@@ -11,8 +11,11 @@ use uuid::Uuid;
 
 use crate::exif::{read_exif, ExifData};
 use crate::images::{decode_image, supported_extension};
-use crate::render::types::{ExportExif, ExportFrameParams, ExportTemplateConfig};
-use crate::render::compose::render_to_path;
+use crate::render::compose::{render_to_path, render_to_path_with_sources};
+use crate::render::io::ExportOutcome;
+use crate::render::types::{
+    ExportConflictStrategy, ExportExif, ExportFrameParams, ExportTemplateConfig,
+};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,6 +51,10 @@ pub struct LoadPhotosResponse {
 pub struct ExportSinglePhotoRequest {
     pub photo_path: String,
     pub output_path: String,
+    #[serde(default)]
+    pub protected_source_paths: Vec<String>,
+    #[serde(default)]
+    pub conflict_strategy: ExportConflictStrategy,
     pub template_kind: String,
     pub frame_params: ExportFrameParams,
     pub exif: Option<ExportExif>,
@@ -60,7 +67,23 @@ pub struct ExportSinglePhotoRequest {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportSinglePhotoResult {
-    pub output_path: String,
+    pub output_path: Option<String>,
+    pub skipped: bool,
+}
+
+impl From<ExportOutcome> for ExportSinglePhotoResult {
+    fn from(outcome: ExportOutcome) -> Self {
+        match outcome {
+            ExportOutcome::Written(path) => Self {
+                output_path: Some(path.to_string_lossy().into_owned()),
+                skipped: false,
+            },
+            ExportOutcome::Skipped => Self {
+                output_path: None,
+                skipped: true,
+            },
+        }
+    }
 }
 
 #[tauri::command]
@@ -92,12 +115,11 @@ pub async fn load_photos(paths: Vec<String>) -> LoadPhotosResponse {
 pub async fn export_single_photo(
     request: ExportSinglePhotoRequest,
 ) -> Result<ExportSinglePhotoResult, String> {
-    let output_path = request.output_path.clone();
-    tauri::async_runtime::spawn_blocking(move || render_to_path(&request))
+    let outcome = tauri::async_runtime::spawn_blocking(move || render_to_path(&request))
         .await
         .map_err(|err| format!("导出任务执行失败：{err}"))??;
 
-    Ok(ExportSinglePhotoResult { output_path })
+    Ok(outcome.into())
 }
 
 /// Exports multiple photos in parallel using Rayon.
@@ -106,41 +128,65 @@ pub async fn export_single_photo(
 pub async fn export_batch_photos(
     requests: Vec<ExportBatchRequest>,
     app: tauri::AppHandle,
-) -> Vec<ExportBatchResult> {
-    let total = requests.len();
-    tauri::async_runtime::spawn_blocking(move || {
-        let completed = AtomicUsize::new(0);
-        requests
-            .into_par_iter()
-            .map(|req| {
-                let job_id = req.job_id.clone();
-                let output_path = req.request.output_path.clone();
-                let result = render_to_path(&req.request);
-                let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
-                let (ok_path, err_msg) = match &result {
-                    Ok(_) => (Some(output_path.clone()), None),
-                    Err(e) => (None, Some(e.clone())),
-                };
-                let _ = app.emit(
-                    "export-progress",
-                    serde_json::json!({
-                        "jobId": job_id,
-                        "completed": done,
-                        "total": total,
-                        "outputPath": ok_path,
-                        "error": err_msg,
-                    }),
-                );
-                ExportBatchResult {
-                    job_id,
-                    output_path: result.ok().map(|_| output_path),
-                    error: err_msg,
-                }
-            })
-            .collect()
+) -> Result<Vec<ExportBatchResult>, String> {
+    run_batch_export_task(move || {
+        render_batch_photos(requests, |result, completed, total| {
+            let _ = app.emit(
+                "export-progress",
+                serde_json::json!({
+                    "jobId": result.job_id,
+                    "completed": completed,
+                    "total": total,
+                    "outputPath": result.output_path,
+                    "error": result.error,
+                    "skipped": result.skipped,
+                }),
+            );
+        })
     })
     .await
-    .unwrap_or_default()
+}
+
+fn render_batch_photos(
+    requests: Vec<ExportBatchRequest>,
+    on_progress: impl Fn(&ExportBatchResult, usize, usize) + Sync,
+) -> Vec<ExportBatchResult> {
+    let total = requests.len();
+    let source_paths: Vec<_> = requests
+        .iter()
+        .map(|req| req.request.photo_path.clone())
+        .collect();
+    let completed = AtomicUsize::new(0);
+    requests
+        .into_par_iter()
+        .map(|req| {
+            let result = render_to_path_with_sources(&req.request, &source_paths);
+            let (output_path, error, skipped) = match result {
+                Ok(outcome) => {
+                    let result = ExportSinglePhotoResult::from(outcome);
+                    (result.output_path, None, result.skipped)
+                }
+                Err(error) => (None, Some(error), false),
+            };
+            let result = ExportBatchResult {
+                job_id: req.job_id,
+                output_path,
+                error,
+                skipped,
+            };
+            let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
+            on_progress(&result, done, total);
+            result
+        })
+        .collect()
+}
+
+async fn run_batch_export_task(
+    task: impl FnOnce() -> Vec<ExportBatchResult> + Send + 'static,
+) -> Result<Vec<ExportBatchResult>, String> {
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|err| format!("批量导出任务执行失败：{err}"))
 }
 
 #[derive(Debug, Deserialize)]
@@ -156,6 +202,7 @@ pub struct ExportBatchResult {
     pub job_id: String,
     pub output_path: Option<String>,
     pub error: Option<String>,
+    pub skipped: bool,
 }
 
 #[tauri::command]
@@ -253,4 +300,330 @@ fn normalize_path(path: &Path) -> Result<String, String> {
         .to_str()
         .map(ToOwned::to_owned)
         .ok_or_else(|| "文件路径包含无效字符".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        render_batch_photos, render_to_path, run_batch_export_task, ExportBatchRequest,
+        ExportBatchResult, ExportSinglePhotoRequest,
+    };
+    use std::path::{Path, PathBuf};
+
+    struct SourcePhotos {
+        dir: PathBuf,
+        first: PathBuf,
+        second: PathBuf,
+        original_second: Vec<u8>,
+    }
+
+    impl SourcePhotos {
+        fn new() -> Self {
+            let dir = std::env::temp_dir()
+                .join(format!("painting-box-protection-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir(&dir).expect("create test directory");
+            let first = dir.join("first.png");
+            let second = dir.join("second.png");
+            image::RgbaImage::from_pixel(2, 3, image::Rgba([240, 8, 8, 255]))
+                .save(&first)
+                .expect("write first source");
+            image::RgbaImage::from_pixel(3, 2, image::Rgba([8, 8, 240, 255]))
+                .save(&second)
+                .expect("write second source");
+            let original_second = std::fs::read(&second).expect("read original source");
+            Self {
+                dir,
+                first,
+                second,
+                original_second,
+            }
+        }
+
+        fn second_output_path(&self, hard_link: bool) -> PathBuf {
+            if hard_link {
+                let alias = self.dir.join("alias.png");
+                std::fs::hard_link(&self.second, &alias).expect("create hard link");
+                alias
+            } else {
+                self.second.clone()
+            }
+        }
+
+        fn assert_second_unchanged(&self) {
+            assert_eq!(
+                std::fs::read(&self.second).expect("read protected source"),
+                self.original_second,
+                "other source bytes must remain unchanged"
+            );
+        }
+    }
+
+    impl Drop for SourcePhotos {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn export_request(
+        source: &Path,
+        output: &Path,
+        protected_sources: &[PathBuf],
+    ) -> ExportSinglePhotoRequest {
+        let mut value = serde_json::json!({
+            "photoPath": source,
+            "outputPath": output,
+            "protectedSourcePaths": protected_sources,
+            "templateKind": "classic-bottom",
+            "frameParams": {
+                "infoBarHeight": 0, "mainImageWidthRatio": 90, "minTopBottomMargin": 0,
+                "innerRadius": 0, "shadow": false, "shadowBlur": 0, "shadowOffsetY": 0,
+                "shadowOpacity": 0, "photoBorder": 0, "background": "white",
+                "bgColor": "#ffffff", "textColor": "#000000", "logoKey": "",
+                "logoVariant": "original", "logoSize": 20, "logoGap": 10,
+                "fontFamily": "inter", "fontSize": 14, "autoTextContrast": true,
+                "dividerShow": false, "dividerColor": "", "canvasRatio": "3:2",
+                "canvasOrientation": "landscape", "exportQuality": 92
+            },
+            "config": {
+                "showWatermark": true, "showLogo": false, "showCamera": false,
+                "showLens": false, "showParams": false
+            },
+            "svgTemplate": r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#00ff00"/></svg>"##
+        });
+        if protected_sources.is_empty() {
+            value
+                .as_object_mut()
+                .expect("request object")
+                .remove("protectedSourcePaths");
+        }
+        serde_json::from_value(value).expect("deserialize export request")
+    }
+
+    fn assert_single_protects_other_source(hard_link: bool) {
+        let photos = SourcePhotos::new();
+        let output = photos.second_output_path(hard_link);
+        let request = export_request(
+            &photos.first,
+            &output,
+            &[photos.dir.join("deleted.png"), photos.second.clone()],
+        );
+        let result = render_to_path(&request);
+        photos.assert_second_unchanged();
+        assert!(
+            result.is_err(),
+            "export must reject another imported source"
+        );
+    }
+
+    #[test]
+    fn single_export_protects_another_imported_photo() {
+        assert_single_protects_other_source(false);
+    }
+
+    #[test]
+    fn single_export_protects_another_imported_photo_hard_link() {
+        assert_single_protects_other_source(true);
+    }
+
+    fn assert_batch_protects_other_source(hard_link: bool) {
+        let photos = SourcePhotos::new();
+        let output = photos.second_output_path(hard_link);
+        let second_output = photos.dir.join("export.png");
+        let requests = vec![
+            ExportBatchRequest {
+                job_id: "first".to_string(),
+                request: export_request(&photos.first, &output, &[]),
+            },
+            ExportBatchRequest {
+                job_id: "second".to_string(),
+                request: export_request(&photos.second, &second_output, &[]),
+            },
+        ];
+        let results = render_batch_photos(requests, |_, _, _| {});
+        photos.assert_second_unchanged();
+        assert_eq!(results.len(), 2);
+        assert!(
+            results[0].error.is_some(),
+            "batch must reject writes to any input"
+        );
+        assert!(results[0].output_path.is_none());
+        assert!(results[1].error.is_none(), "safe jobs should still export");
+        assert!(second_output.exists());
+    }
+
+    #[test]
+    fn batch_export_protects_every_input_path() {
+        assert_batch_protects_other_source(false);
+    }
+
+    #[test]
+    fn batch_export_protects_input_hard_links() {
+        assert_batch_protects_other_source(true);
+    }
+
+    #[test]
+    fn deleted_protected_sources_do_not_block_valid_export() {
+        let photos = SourcePhotos::new();
+        let output = photos.dir.join("export.png");
+        std::fs::write(&output, b"previous export").expect("write existing export");
+        let request = export_request(&photos.first, &output, &[photos.dir.join("deleted.png")]);
+        render_to_path(&request).expect("export with a stale protected path");
+        assert!(output.exists());
+        photos.assert_second_unchanged();
+    }
+
+    #[test]
+    fn skip_request_preserves_existing_output() {
+        let photos = SourcePhotos::new();
+        let output = photos.dir.join("export.png");
+        std::fs::write(&output, b"existing export").expect("create existing export");
+        let mut request = export_request(&photos.first, &output, &[]);
+        request.conflict_strategy = super::ExportConflictStrategy::Skip;
+        let outcome = render_to_path(&request).expect("skip existing export");
+        assert_eq!(outcome, super::ExportOutcome::Skipped);
+        let result = super::ExportSinglePhotoResult::from(outcome);
+        assert!(result.skipped);
+        assert!(result.output_path.is_none());
+        assert_eq!(
+            std::fs::read(output).expect("read existing export"),
+            b"existing export"
+        );
+    }
+
+    #[test]
+    fn rename_request_preserves_existing_output() {
+        let photos = SourcePhotos::new();
+        let output = photos.dir.join("export.png");
+        std::fs::write(&output, b"existing export").expect("create existing export");
+        let mut request = export_request(&photos.first, &output, &[]);
+        request.conflict_strategy = super::ExportConflictStrategy::Rename;
+        let outcome = render_to_path(&request).expect("rename existing export");
+        assert_eq!(
+            outcome,
+            super::ExportOutcome::Written(photos.dir.join("export_1.png"))
+        );
+        let result = super::ExportSinglePhotoResult::from(outcome);
+        assert!(!result.skipped);
+        assert_eq!(
+            result.output_path.as_deref(),
+            photos.dir.join("export_1.png").to_str()
+        );
+        assert_eq!(
+            std::fs::read(output).expect("read existing export"),
+            b"existing export"
+        );
+        assert!(photos.dir.join("export_1.png").exists());
+    }
+
+    #[test]
+    fn skip_returns_no_written_path_without_reading_source() {
+        let photos = SourcePhotos::new();
+        let output = photos.dir.join("export.png");
+        std::fs::write(&output, b"existing export").expect("create existing export");
+        let mut request = export_request(&photos.dir.join("missing.png"), &output, &[]);
+        request.conflict_strategy = super::ExportConflictStrategy::Skip;
+        let result = tauri::async_runtime::block_on(super::export_single_photo(request))
+            .expect("skip existing export");
+        assert!(result.skipped);
+        assert!(result.output_path.is_none());
+        assert_eq!(
+            std::fs::read(output).expect("read existing export"),
+            b"existing export"
+        );
+    }
+
+    #[test]
+    fn batch_results_and_progress_report_actual_paths_and_skips() {
+        let photos = SourcePhotos::new();
+        let output = photos.dir.join("export.png");
+        std::fs::write(&output, b"existing export").expect("create existing export");
+        let mut renamed = export_request(&photos.first, &output, &[]);
+        renamed.conflict_strategy = super::ExportConflictStrategy::Rename;
+        let mut skipped = export_request(&photos.second, &output, &[]);
+        skipped.conflict_strategy = super::ExportConflictStrategy::Skip;
+        let events = std::sync::Mutex::new(std::collections::HashMap::new());
+        let results = render_batch_photos(
+            vec![
+                ExportBatchRequest {
+                    job_id: "rename".into(),
+                    request: renamed,
+                },
+                ExportBatchRequest {
+                    job_id: "skip".into(),
+                    request: skipped,
+                },
+            ],
+            |result, completed, total| {
+                assert!((1..=2).contains(&completed));
+                assert_eq!(total, 2);
+                events.lock().expect("progress events").insert(
+                    result.job_id.clone(),
+                    serde_json::to_value(result).expect("serialize progress result"),
+                );
+            },
+        );
+        assert_eq!(
+            results[0].output_path.as_deref(),
+            photos.dir.join("export_1.png").to_str()
+        );
+        assert!(!results[0].skipped);
+        assert!(results[1].output_path.is_none());
+        assert!(results[1].skipped);
+        for result in results {
+            assert!(result.error.is_none());
+            assert_eq!(
+                events.lock().expect("progress events").get(&result.job_id),
+                Some(&serde_json::to_value(&result).expect("serialize result"))
+            );
+        }
+        assert_eq!(
+            std::fs::read(output).expect("read existing export"),
+            b"existing export"
+        );
+    }
+
+    #[test]
+    fn rename_avoids_protected_sources_at_numbered_candidates() {
+        let photos = SourcePhotos::new();
+        let output = photos.dir.join("export.png");
+        std::fs::write(&output, b"existing export").expect("create existing export");
+        std::fs::hard_link(&photos.second, photos.dir.join("export_1.png"))
+            .expect("reserve candidate with original photo");
+        let mut request =
+            export_request(&photos.first, &output, std::slice::from_ref(&photos.second));
+        request.conflict_strategy = super::ExportConflictStrategy::Rename;
+        let result = tauri::async_runtime::block_on(super::export_single_photo(request))
+            .expect("rename around original photo");
+        assert_eq!(
+            result.output_path.as_deref(),
+            photos.dir.join("export_2.png").to_str()
+        );
+        assert!(!result.skipped);
+        photos.assert_second_unchanged();
+    }
+
+    #[test]
+    fn reports_batch_worker_panic_instead_of_empty_success() {
+        let result = tauri::async_runtime::block_on(run_batch_export_task(|| {
+            panic!("simulated export worker failure");
+        }));
+        assert!(result.is_err(), "worker failure must reject the batch");
+    }
+
+    #[test]
+    fn returns_completed_batch_results() {
+        let results = tauri::async_runtime::block_on(run_batch_export_task(|| {
+            vec![ExportBatchResult {
+                job_id: "job-1".to_string(),
+                output_path: Some("export.png".to_string()),
+                error: None,
+                skipped: false,
+            }]
+        }))
+        .expect("batch completes");
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].job_id, "job-1");
+        assert_eq!(results[0].output_path.as_deref(), Some("export.png"));
+        assert!(results[0].error.is_none());
+    }
 }
