@@ -225,3 +225,10 @@ Apple 质感的关键是**多层叠加**，而不是单一模糊阴影：
 - 下凹模板库：`src/components/gallery/template-gallery.tsx`（`.surface-inset` + 横向滚动）
 - 下凹预设库：`src/components/gallery/preset-gallery.tsx`（横向滚动 + inline 命名 + 持久化）
 - 扁平工具区：`src/components/panel/frame-params-panel.tsx`（富滑条 + 直接数字输入 + 折叠分组）
+
+### 照片列表筛选与多选（2026-11-28）
+
+- 筛选、数量和批量操作放在列表上方的扁平工具区；照片结果保留 `.surface-inset`。
+- 复选框表示批量勾选，文件名按钮表示当前预览；两者独立。全选控件显示混合状态，隐藏勾选以文字计数提示。
+- 窄侧栏采用文件名/尺寸与状态/操作两行排布，操作按钮不挤压文件名；弹层限制在侧栏实际宽度内。
+- 明暗主题使用语义 token；失败原因、忙碌禁用和筛选空态不只依赖颜色。

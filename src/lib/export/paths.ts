@@ -42,15 +42,17 @@ export function buildBatchExportPlan<TPhoto extends ExportPhotoRecord>({
   outputDir,
   format,
   conflictStrategy,
+  protectedSourcePaths = [],
 }: {
   photos: TPhoto[];
   exported: ExportedRecord[];
   outputDir: string;
   format: ExportFormat;
   conflictStrategy: ExportConflictStrategy;
+  protectedSourcePaths?: string[];
 }) {
   const exportedIds = new Set(exported.map((record) => record.photoId));
-  const reservedPaths = photos.map((photo) => photo.path);
+  const reservedPaths = [...protectedSourcePaths, ...photos.map((photo) => photo.path)];
 
   return photos.map((photo) => {
     const alreadyExported = exportedIds.has(photo.id);

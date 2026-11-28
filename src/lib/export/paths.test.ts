@@ -109,6 +109,26 @@ describe("export paths", () => {
     expect(plan[0].outputPath).toBe("/photos/a_painting_box_1.jpg");
   });
 
+  test.each(["skip", "overwrite", "rename"] as const)("%s protects unselected sources when exporting a subset", (conflictStrategy) => {
+    const plan = buildBatchExportPlan({
+      photos: [{ id: "a", path: "/photos/a.jpg" }],
+      protectedSourcePaths: ["/photos/a.jpg", "/exports/a_painting_box.jpg"],
+      exported: [], outputDir: "/exports", format: "jpg", conflictStrategy,
+    });
+    expect(plan.map((item) => [item.photo.id, item.outputPath])).toEqual([
+      ["a", "/exports/a_painting_box_1.jpg"],
+    ]);
+  });
+
+  test("protects unselected Windows sources case-insensitively", () => {
+    const plan = buildBatchExportPlan({
+      photos: [{ id: "a", path: "C:\\photos\\IMG.jpg" }],
+      protectedSourcePaths: ["c:\\EXPORTS\\img_painting_box.jpg"],
+      exported: [], outputDir: "C:/exports", format: "jpg", conflictStrategy: "overwrite",
+    });
+    expect(plan[0].outputPath).toBe("C:/exports/IMG_painting_box_1.jpg");
+  });
+
   test("compares Windows history paths regardless of separator and case", () => {
     const plan = buildBatchExportPlan({
       photos: [{ id: "a", path: "C:\\photos\\IMG.jpg" }],
