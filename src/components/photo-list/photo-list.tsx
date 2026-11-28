@@ -185,7 +185,11 @@ export function PhotoList() {
             const hasExif = exifHasContent(photo.exif);
             const parseError = photo.previewError || photo.exifError;
             const error = state.latestJob?.status === "error" ? state.latestJob.error || "导出失败" : parseError;
-            return <li key={photo.id} data-photo-id={photo.id} className={cn("rounded-md border bg-card px-2 py-1.5 transition-colors", checked.has(photo.id) ? "border-primary/50 bg-primary/5" : "border-border/40", selectedId === photo.id && "shadow-[var(--shadow-apple-card)] ring-1 ring-primary/50")}>
+            return <li key={photo.id} data-photo-id={photo.id} onClick={(event) => {
+              const target = event.target;
+              if (!(target instanceof Element) || target.closest("button, input, [data-photo-actions]")) return;
+              select(selectedId === photo.id ? null : photo.id);
+            }} className={cn("cursor-pointer rounded-md border bg-card px-2 py-1.5 transition-colors hover:border-primary/40", checked.has(photo.id) ? "border-primary/50 bg-primary/5" : "border-border/40", selectedId === photo.id && "shadow-[var(--shadow-apple-card)] ring-1 ring-primary/50")}>
               <div className="flex items-start gap-1.5">
                 <input type="checkbox" aria-label={`选择 ${name}`} checked={checked.has(photo.id)} onChange={(event) => {
                   if ((event.nativeEvent as MouseEvent).shiftKey) setChecked(rangeSelection(checkedIds, visibleIds, anchorRef.current, photo.id, event.target.checked));
@@ -197,9 +201,9 @@ export function PhotoList() {
                   <p className="mt-0.5 text-[10px] tabular-nums text-muted-foreground">{photo.width && photo.height ? `${photo.width} × ${photo.height}` : "未加载预览"}</p>
                 </button>
               </div>
-              <div className="mt-1 flex items-center justify-between gap-1">
-                <div className="flex min-w-0 items-center gap-1"><StatusIcon label={`解析：${previewState.label}`} tone={previewState.tone} kind="preview" /><StatusIcon label={`导出：${exportState.label}`} tone={exportState.tone} kind="export" />{photo.exifStatus === "ready" && !hasExif ? <span title="照片没有可用的 EXIF 信息" className="truncate text-[9px] text-muted-foreground">无信息</span> : null}</div>
-                <div className="flex shrink-0 items-center gap-1">
+              <div className="mt-1 flex flex-wrap items-center justify-between gap-1">
+                <div className="flex shrink-0 items-center gap-1"><StatusIcon label={`解析：${previewState.label}`} tone={previewState.tone} kind="preview" /><StatusIcon label={`导出：${exportState.label}`} tone={exportState.tone} kind="export" />{photo.exifStatus === "ready" && !hasExif ? <span title="照片没有可用的 EXIF 信息" className="truncate text-[9px] text-muted-foreground">无信息</span> : null}</div>
+                <div data-photo-actions role="group" aria-label={`${name} 的操作`} className="ml-auto flex shrink-0 cursor-default items-center gap-1 rounded-md border border-border/60 bg-muted/60 p-0.5">
                   {state.parseStatus === "error" ? <button type="button" aria-label={`重新解析 ${name}`} title="重试解析失败的部分" disabled={photoBusy || !isParseable(photo, queued.has(photo.id))} onClick={() => parsePhotos([photo.id])} className="btn-neu h-6 w-6 px-0"><ScanSearch className="h-3 w-3" /></button> : null}
                   <button type="button" aria-label={`导出 ${name}`} title={photoBusy ? "正在准备或导出…" : "导出当前照片"} disabled={photoBusy || exports.isChoosingPath} onClick={() => void exports.exportPhoto(photo)} className="btn-neu h-6 w-6 px-0">{photoBusy ? <LoaderCircle className="h-3 w-3 animate-spin text-primary" /> : <Download className="h-3 w-3" />}</button>
                   <button type="button" aria-label={`复制 ${name} 的 EXIF`} title={copiedId === photo.id ? "已复制 EXIF" : "复制 EXIF"} disabled={copyingId === photo.id || photo.exifStatus !== "ready" || !hasExif} onClick={() => void copyExif(photo)} className="btn-neu h-6 w-6 px-0">{copiedId === photo.id ? <CheckCircle2 className="h-3 w-3 text-emerald-600 dark:text-emerald-400" /> : <Copy className="h-3 w-3" />}</button>
