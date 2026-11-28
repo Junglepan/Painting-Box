@@ -201,9 +201,9 @@ Painting-Box/
 - 暗色可读性、帮助弹窗键盘焦点与参数控件名称修正见 [界面细节迭代](superpowers/plans/2026-11-28-interface-polish.md)。
 - 字体资源共享、双帧 SVG 预览、Logo 留白与中英文限宽见 [字体与排版迭代](superpowers/plans/2026-11-28-typography-consistency.md)。当前预览使用 inline SVG，导出仍由 Rust 渲染同源 SVG。
 
-## 11. 照片列表批量管理（开发分支）
+## 11. 照片列表批量管理（v0.2.0）
 
-- 分支：`feat/photo-list-batch-actions`，基于 v0.1.19；尚未合并主干或发布安装包。
+- 基于 v0.1.19 在 `feat/photo-list-batch-actions` 开发，现已集成到 `master`，纳入 v0.2.0。
 - 解析/导出两维状态筛选、独立勾选、当前结果全选/反选、Shift 连选、批量移除/解析重试/导出。
 - 导出范围显式选择并快照固定，移除保护在途任务，全部导入原图参与子集输出避让。
 - [交互设计](superpowers/specs/2026-11-28-photo-list-batch-actions-design.md) · [实施与验证](superpowers/plans/2026-11-28-photo-list-batch-actions.md)。

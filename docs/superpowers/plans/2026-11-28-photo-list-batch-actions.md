@@ -40,11 +40,11 @@ Files: `CHANGELOG.md`, `README.md`, `src/components/layout/help-dialog.tsx`, `do
 - [x] 追加 Unreleased 和使用说明；同步当前功能方案及选择/筛选样式约定。AGENTS 无新约束则不改。
 - [x] `bun test`、`bun run build`、`git diff --check`；浏览器验证过滤、选择、移除、导出快照、取消/失败收尾和200/240/400px明暗布局。
 - [x] 独立规格/代码审查，修复发现后按影响重验。
-- [x] 逐条对照设计验收证据，报告分支与测试结果；不合并 master、不发布新版本，保留用户图片和 output。
+- [x] 逐条对照设计验收证据，报告分支与测试结果；开发验收阶段保留功能分支，保留用户图片和 output。
 
 ## 验证记录（2026-11-28）
 
-- 分支由 v0.1.19 / `3879118` 创建；未合并主干或触发发布。
+- 分支由 v0.1.19 / `3879118` 创建；开发验收时保留在功能分支，随后集成到 `master`，纳入 v0.2.0。
 - 状态/store focused：36 pass；导出 focused：37 pass；新增 UI SSR 首次 4 fail，接线后 4 pass。
 - 全量 `bun test`：284 pass、0 fail、7538 assertions；`bun run build` 通过。保留原有 Vite 主包超过 500kB 的非阻断提示和 Bun 中 Zustand 的无 localStorage 提示。
 - 真实 Chrome 页面累计 56 项检查：两维筛选、空态、隐藏选择、可见/范围选择、Meta/Control 快捷键、批量移除/解析重试、三种导出范围、重复提交、单张合并、目录取消/异常、延迟目录期间的目标/格式快照，以及任务成功/失败后的解除保护。
